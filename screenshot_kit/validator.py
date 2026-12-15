@@ -67,6 +67,7 @@ def _validate_3d_card(
         assert sha256_file(pose_path) == sm["pose_sha256"], "pose manifest hash changed"
         poses = json.loads(pose_path.read_text(encoding="utf-8"))["records"]
         assert len({r["camera_lens"] for r in poses}) == 1, "camera lens changed across poses"
+        assert sm.get("occluded_first_device_fraction", 0.0) <= 0.03, "3D devices collide across seam"
 
         for slot_i, p in enumerate(sm["placements"]):
             slug = config.pages[index // 2 * 2 + slot_i].slug
@@ -230,10 +231,18 @@ def validate_pack(
                 issues.append(f"Interior app UI pixels repainted: {card_path}")
             if [card["title"], card["subtitle"]] != list(config.copy[card["locale"]][card["slug"]]):
                 issues.append(f"Card copy mismatch: {card_path}")
-            if card["text_bbox"][3] + 24 >= card["device_bbox"][1]:
-                issues.append(f"Copy overlaps device frame: {card_path}")
-            if card["device_bbox"][3] > target_size[1]:
-                issues.append(f"Device frame clipped below canvas: {card_path}")
+            if card.get("cross_seam_spread"):
+                if card.get("device_overlap_pixels", 0) > 0:
+                    issues.append(f"Multi-card device-on-device collision: {card_path}")
+                if card.get("text_overlap_pixels", 0) > 0:
+                    issues.append(f"Copy overlaps device or callout: {card_path}")
+                if card.get("callout_seam_straddle", False):
+                    issues.append(f"Callout sliced across card seam: {card_path}")
+            else:
+                if card["text_bbox"][3] + 24 >= card["device_bbox"][1]:
+                    issues.append(f"Copy overlaps device frame: {card_path}")
+                if card["device_bbox"][3] > target_size[1]:
+                    issues.append(f"Device frame clipped below canvas: {card_path}")
             nw, nh = card["native_size"]
             crop = card["crop"]
             if len(crop) != 4 or not (0 <= crop[0] < crop[2] <= nw and 0 <= crop[1] < crop[3] <= nh):

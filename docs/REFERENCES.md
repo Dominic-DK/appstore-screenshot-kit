@@ -25,5 +25,16 @@ Placing one upright 2D phone dead-center inside every card with identical top-le
 1. **`3d-diptych`** — Two `2W x H` cross-seam Blender Silver Titanium spreads (Warm Gallery Stone pair + Deep Espresso contrast pair) with mixed-weight dual-color display typography and floating native quote/export callout tiles.
 2. **`kinetic-scurve`** — Continuous `4W x H` electric cobalt-to-obsidian speed-track panorama with alternating Top/Bottom 3D Black Titanium poses, tilted Volt-Lime highlight pills, floating pace/HR widgets, and a dual top/bottom split hero on Card 4.
 3. **`cinema-flightdeck`** — Atmospheric midnight telemetry spreads with cyan-rim-lit 3D Black Titanium hero crossing Cards 1-2, an exploded 3D Bento stack on Card 3, and a dual top/bottom Live-Activity hardware split on Card 4.
-4. **`bento-popout`** — Vibrant tactile color-blocked `2+2` spreads with tilted coral/violet sticker pills in headlines, angled 3D Silver Titanium phones, and pop-out streak/routine Bento cards bridging across card seams.
-5. **`fintech-duet`** — Overlapping dual-3D-phone foreground/background duet right across the Card 1-2 seam with a floating metallic card pop-out and Top/Bottom counter-balanced headlines, paired with an emerald wealth spread on Cards 3-4.
+4. **`bento-popout`** — Vibrant diagonal color-blocked `2+2` spreads with tilted coral/violet sticker pills in headlines, parallel non-colliding 3D Silver Titanium phones, and zoom-in-place Bento cards cleanly aligned over their own rows.
+5. **`fintech-duet`** — Compact full-body counter-balanced 3D duet across a diagonal Indigo/Ice-Platinum Card 1-2 split (zero device overlap, bezel-only seam peek), transitioning to an emerald dark-mode parallel 3D pair on Cards 3-4.
+
+---
+
+## Multi-Card Anti-Collision Geometry Rules
+
+All multi-card presets and `compose_blender_3d_spread` enforce four deterministic layout invariants (`SpreadLayoutGuard` and `validate_pack`):
+
+1. **Zero Device-on-Device Overlap (`0 px`)**: Paired 3D phones use parallel Euler angles (`[0, -12, -8]` or `[0, 12, 8]`) with a clean studio gap, or pair an editorial telemetry deck with a single cross-seam hero. Opposing V-angles that collide across a seam fail closed.
+2. **Bezel-Only Seam Bleed (`<= 145 px`)**: Only the outer metallic chassis corner may cross `x = k * W` to create visual continuity between adjacent App Store cards; interior UI text columns and status bars stay strictly inside their primary card so words are never sliced by the shelf gutter.
+3. **Zoom-in-Place Callouts (Zero Double-Vision)**: Magnified native UI callouts sit horizontally (`0 deg`) directly over the projected vertical center of their own source row and strictly inside single-card horizontal margins (`[slot * W + 40, (slot + 1) * W - 40]`).
+4. **Full Visible Viewport on Top-Entering Phones**: Top-anchored phones either show their full upper chassis (`y >= 0.03 * H`) or place dedicated Lock Screen Live Activity widgets in their visible lower half so no header is sliced mid-glyph and no blank tab bar dangles from the top edge.

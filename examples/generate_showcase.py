@@ -310,20 +310,40 @@ def make_pulsemetrics_screens(base: Path) -> list[Path]:
     draw_tab_bar(d3, ["개요", "트레이스", "알림", "노드"], 2, dark=True, accent="#34D399")
     p3 = base / "03-alerts-raw.png"; im3.save(p3, "PNG"); paths.append(p3)
 
-    # 04 Live Activity / Lock Screen Status
+    # 04 Live Activity / Lock Screen Status (Upper half = In-App Dynamic Island, Lower half = Lock Screen Live Activity)
     im4 = Image.new("RGB", (RAW_W, RAW_H), "#0B0F17")
     d4 = ImageDraw.Draw(im4)
     draw_status_bar(d4, dark=True)
-    d4.rounded_rectangle((140, 210, RAW_W - 140, 480), radius=54, fill="#162033", outline="#38BDF8", width=4)
-    d4.text((200, 260), "DEPLOY v2.14.0  ·  LIVE", font=fnt(34, True), fill="#38BDF8")
-    d4.text((200, 336), "6 / 6 리전 헬스체크 통과 (100%)", font=fnt(40, True), fill="#FFFFFF")
-    d4.text((76, 620), "실시간 배포 현황", font=fnt(64, True), fill="#F8FAFC")
+    d4.rounded_rectangle((140, 210, RAW_W - 140, 446), radius=54, fill="#162033", outline="#38BDF8", width=4)
+    d4.text((200, 254), "DEPLOY v2.14.0  ·  LIVE", font=fnt(34, True), fill="#38BDF8")
+    d4.text((200, 326), "6 / 6 리전 헬스체크 통과 (100%)", font=fnt(40, True), fill="#FFFFFF")
+    d4.text((76, 536), "실시간 배포 현황", font=fnt(62, True), fill="#F8FAFC")
     for idx, (reg, st) in enumerate([("Seoul (ap-northeast-2)", "Healthy · 9ms"), ("Tokyo (ap-northeast-1)", "Healthy · 14ms"), ("Virginia (us-east-1)", "Healthy · 18ms")]):
-        ry = 760 + idx * 210
-        d4.rounded_rectangle((76, ry, RAW_W - 76, ry + 178), radius=30, fill="#131B29", outline="#22304A", width=2)
-        d4.text((118, ry + 36), reg, font=fnt(38, True), fill="#F8FAFC")
-        d4.text((118, ry + 102), st, font=fnt(32, True), fill="#34D399")
-    draw_tab_bar(d4, ["개요", "트레이스", "알림", "노드"], 3, dark=True, accent="#34D399")
+        ry = 656 + idx * 196
+        d4.rounded_rectangle((76, ry, RAW_W - 76, ry + 168), radius=30, fill="#131B29", outline="#22304A", width=2)
+        d4.text((118, ry + 32), reg, font=fnt(38, True), fill="#F8FAFC")
+        d4.text((118, ry + 96), st, font=fnt(32, True), fill="#34D399")
+    # Lower half (y=1480..2868): Rich Lock-Screen Live Activity atmosphere for Flighty-style top bleed
+    for gy in range(1480, RAW_H):
+        t = (gy - 1480) / max(1, RAW_H - 1480)
+        r = round(18 + 38 * t)
+        g = round(24 + 28 * t)
+        b = round(58 + 56 * (1.0 - abs(t - 0.5)))
+        d4.line((0, gy, RAW_W, gy), fill=(r, g, b))
+    d4.rounded_rectangle((84, 1630, RAW_W - 84, 2240), radius=54, fill="#0D1424", outline="#38BDF8", width=4)
+    d4.rounded_rectangle((132, 1684, 492, 1744), radius=30, fill="#0E3A54")
+    d4.text((166, 1696), "LIVE ACTIVITY · v2.14", font=fnt(28, True), fill="#38BDF8")
+    d4.text((132, 1790), "무중단 롤링 배포 완료", font=fnt(52, True), fill="#FFFFFF")
+    d4.text((132, 1876), "6 / 6 리전 정상  ·  평균 P95 11.4ms", font=fnt(36), fill="#94A3B8")
+    d4.rounded_rectangle((132, 1984, RAW_W - 132, 2022), radius=19, fill="#1E293B")
+    d4.rounded_rectangle((132, 1984, RAW_W - 132, 2022), radius=19, fill="#34D399")
+    d4.text((132, 2076), "오류율 0.00%  ·  자동 롤백 대기 해제", font=fnt(34, True), fill="#34D399")
+    # Lock Screen circular Flashlight & Camera buttons + Home Indicator
+    d4.ellipse((140, 2410, 290, 2560), fill="#1E2942", outline="#475569", width=3)
+    d4.rounded_rectangle((202, 2450, 228, 2520), radius=8, fill="#E2E8F0")
+    d4.ellipse((RAW_W - 290, 2410, RAW_W - 140, 2560), fill="#1E2942", outline="#475569", width=3)
+    d4.rounded_rectangle((RAW_W - 252, 2456, RAW_W - 178, 2514), radius=12, fill="#E2E8F0")
+    d4.rounded_rectangle((RAW_W // 2 - 220, 2784, RAW_W // 2 + 220, 2802), radius=9, fill="#F8FAFC")
     p4 = base / "04-live-raw.png"; im4.save(p4, "PNG"); paths.append(p4)
     return paths
 
@@ -497,7 +517,7 @@ CONCEPTS = [
         "maker": make_folionote_screens,
         "finish": "silver-titanium",
         "rim_color": [1.0, 0.94, 0.88],
-        "angles": [[-4, -14, -9], [-4, -12, -6], [-4, 14, 9], [-4, 12, 6]],
+        "angles": [[0, -12, -8], [0, -12, -8], [0, 12, 8], [0, 12, 8]],
         "pages": [
             {"slug": "01-reader", "route": "reader"},
             {"slug": "02-archive", "route": "archive"},
@@ -512,7 +532,6 @@ CONCEPTS = [
         },
         "preset_callouts": {
             "01-reader": [76, 448, 1244, 860],
-            "03-graph": [76, 1250, 1244, 1430],
         },
     },
     {
@@ -523,7 +542,7 @@ CONCEPTS = [
         "maker": make_velotrack_screens,
         "finish": "black-titanium",
         "rim_color": [0.72, 0.96, 0.35],
-        "angles": [[-5, -16, -10], [4, 14, 8], [-5, -14, -7], [0, 0, 0]],
+        "angles": [[-4, -11, -6], [4, 11, 6], [-4, -11, -6], [4, 11, 6]],
         "pages": [
             {"slug": "01-route", "route": "route"},
             {"slug": "02-splits", "route": "splits"},
@@ -540,9 +559,7 @@ CONCEPTS = [
             "01-route": "LIVE GPS TRACK",
             "02-splits": "3'58\" /km · NEW PB",
             "03-zones": "ZONE 4 · 164 BPM",
-        },
-        "preset_callouts": {
-            "03-zones": [76, 396, 1244, 620],
+            "04-weekly": "WEEKLY GOAL · 74%",
         },
     },
     {
@@ -553,7 +570,7 @@ CONCEPTS = [
         "maker": make_pulsemetrics_screens,
         "finish": "black-titanium",
         "rim_color": [0.35, 0.84, 1.0],
-        "angles": [[-6, -18, -10], [-4, -12, -5], [-4, 12, 7], [0, 0, 0]],
+        "angles": [[0, 0, 0], [-5, 14, 7], [-4, -10, -5], [0, 0, 0]],
         "pages": [
             {"slug": "01-telemetry", "route": "telemetry"},
             {"slug": "02-traces", "route": "traces"},
@@ -569,9 +586,6 @@ CONCEPTS = [
         "preset_badges": {
             "01-telemetry": "LIVE TELEMETRY · 99.98%",
         },
-        "preset_callouts": {
-            "03-alerts": [76, 350, 1244, 760],
-        },
     },
     {
         "file": "concept-04-bento-popout.png",
@@ -581,7 +595,7 @@ CONCEPTS = [
         "maker": make_dayloop_screens,
         "finish": "silver-titanium",
         "rim_color": [1.0, 0.88, 0.85],
-        "angles": [[-4, -12, -7], [-4, 12, 7], [-4, -12, -7], [-4, 12, 7]],
+        "angles": [[-3, -10, -6], [-3, -10, -6], [-3, 10, 6], [-3, 10, 6]],
         "pages": [
             {"slug": "01-routine", "route": "routine"},
             {"slug": "02-streak", "route": "streak"},
@@ -601,19 +615,19 @@ CONCEPTS = [
             "04-insights": "+1시간 25분 몰입",
         },
         "preset_callouts": {
-            "01-routine": [76, 376, 1244, 600],
-            "04-insights": [76, 310, 1244, 650],
+            "01-routine": [76, 376, 1244, 596],
+            "04-insights": [76, 310, 1244, 600],
         },
     },
     {
         "file": "concept-05-fintech-duet.png",
         "preset": "fintech-duet",
         "app_name": "FlowPay",
-        "subtitle": "Overlapping Dual-3D-Phone Seam Duet + Top/Bottom Counter-Balance  ·  Pinterest #07 영감",
+        "subtitle": "Compact Full-Body Counter-Balanced 3D Duet + Sleek Dark Pair  ·  Pinterest #07 영감",
         "maker": make_flowpay_screens,
         "finish": "silver-titanium",
         "rim_color": [0.80, 0.85, 1.0],
-        "angles": [[-5, -16, -10], [-4, 14, 8], [-5, -14, -8], [-4, 14, 8]],
+        "angles": [[-4, -12, -7], [-4, -12, -7], [-3, -9, -5], [-3, -9, -5]],
         "pages": [
             {"slug": "01-balance", "route": "balance"},
             {"slug": "02-cashflow", "route": "cashflow"},
@@ -627,8 +641,7 @@ CONCEPTS = [
             "04-goals": ["목표 저축도,\n규칙대로 자동화.", "여행부터 비상금까지 매주 원하는 만큼 차곡차곡 모읍니다."],
         },
         "preset_callouts": {
-            "01-balance": [76, 454, 1244, 940],
-            "03-subs": [76, 386, 1244, 610],
+            "03-subs": [76, 386, 1244, 602],
         },
     },
 ]

@@ -90,13 +90,66 @@ class CompositorAndBackgroundsTests(unittest.TestCase):
 
     def test_all_five_builtin_presets_compose_cleanly(self) -> None:
         from screenshot_kit.presets import PRESET_NAMES
+        from screenshot_kit.validator import validate_pack
+
+        four_cfg_path = self.root / "fastlane/screenshot-copy-4.json"
+        four_cfg_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "app_name": "DemoKit",
+                    "bundle_id": "com.example.demokit",
+                    "release_locales": ["ko"],
+                    "targets": {"iphone": [1320, 2868]},
+                    "pages": [
+                        {"slug": "01-home", "route": "home"},
+                        {"slug": "02-detail", "route": "detail"},
+                        {"slug": "03-stats", "route": "stats"},
+                        {"slug": "04-live", "route": "live"},
+                    ],
+                    "copy": {
+                        "ko": {
+                            "01-home": ["핵심 화면을\n한눈에.", "복잡한 과정 없이 바로 시작하세요."],
+                            "02-detail": ["기록도\n깔끔하게.", "오프라인에서도 모든 내역을 확인하세요."],
+                            "03-stats": ["핵심 지표,\n실시간 추적.", "변화가 생길 때마다 즉시 확인합니다."],
+                            "04-live": ["잠금 화면도\n한눈에.", "Live Activity로 상태를 바로 봅니다."],
+                        }
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        four_cfg = load_project_config(four_cfg_path)
+        for p_i, page in enumerate(four_cfg.pages):
+            _make_raw_screen(
+                self.root / "fastlane/screenshots/ko/raw/iphone" / f"{page.slug}-raw.png",
+                (1320, 2868),
+                (35 + p_i * 50, 80 + p_i * 30, 145),
+                p_i,
+            )
 
         for preset in PRESET_NAMES:
-            m = compose_family(self.root, self.config, "iphone", preset=preset)
+            out_dir = self.root / f"out-{preset}"
+            m = compose_family(self.root, four_cfg, "iphone", preset=preset, output_dir=out_dir)
             self.assertEqual(len(m["cards"]), 4)
             for card in m["cards"]:
                 self.assertFalse(card["ui_pixels_repainted"])
-                self.assertLess(card["text_bbox"][3] + 24, card["device_bbox"][1])
+                self.assertEqual(card["device_overlap_pixels"], 0)
+                self.assertEqual(card["text_overlap_pixels"], 0)
+                self.assertFalse(card["callout_seam_straddle"])
+            rep = validate_pack(self.root, four_cfg, combined_dir=out_dir)
+            self.assertTrue(rep["passed"], f"Preset {preset} failed validation: {rep['issues']}")
+
+    def test_colliding_3d_spread_fails_closed(self) -> None:
+        from screenshot_kit.presets import SpreadLayoutGuard
+
+        guard = SpreadLayoutGuard((2640, 2868), 1320)
+        canvas = Image.new("RGBA", (2640, 2868), (245, 241, 233, 255))
+        dev = Image.new("RGBA", (900, 1800), (20, 20, 24, 255))
+        guard.place_device(canvas, dev, (400, 600), slot_hint=0, max_seam_bleed_px=155)
+        with self.assertRaises(ValueError):
+            guard.place_device(canvas, dev, (1100, 650), slot_hint=1, max_seam_bleed_px=300)
 
     def test_blender_3d_spread_slices_pixel_identical_cards(self) -> None:
         pose_dir = self.root / "review/poses"

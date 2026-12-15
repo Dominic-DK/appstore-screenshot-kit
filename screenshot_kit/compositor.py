@@ -418,6 +418,7 @@ def compose_blender_3d_spread(
     target_heights = [round(h * 0.80), round(h * 0.80)]
 
     placements: list[dict[str, Any]] = []
+    alphas: list[Image.Image] = []
     for slot, page_idx in enumerate(page_indices):
         rec = next(r for r in pose_doc["records"] if int(r["index"]) == page_idx)
         asset_path = Path(rec["asset"])
@@ -435,6 +436,10 @@ def compose_blender_3d_spread(
         device = device.resize((round(device.width * scale), round(device.height * scale)), Image.Resampling.LANCZOS)
         x = round(centers[slot] - device.width / 2)
         y = base_y + offsets[slot]
+
+        dev_mask = Image.new("L", master.size, 0)
+        dev_mask.paste(device.getchannel("A").point(lambda v: 255 if v >= 32 else 0), (x, y))
+        alphas.append(dev_mask)
 
         shadow = Image.new("RGBA", device.size, (0, 0, 0, 0))
         shadow.putalpha(device.getchannel("A").point(lambda v: round(v * 0.12)))
@@ -459,6 +464,19 @@ def compose_blender_3d_spread(
                 "device_bbox": [x, y, x + device.width, y + device.height],
             }
         )
+
+    overlap_px = 0
+    occluded_fraction = 0.0
+    if len(alphas) == 2:
+        overlap_mask = ImageChops.multiply(alphas[0], alphas[1]).point(lambda v: 255 if v >= 32 else 0)
+        overlap_px = int(overlap_mask.histogram()[255])
+        first_area = max(1, int(alphas[0].histogram()[255]))
+        occluded_fraction = overlap_px / first_area
+        if occluded_fraction > 0.03:
+            raise ValueError(
+                f"3D devices collide across seam in pair {pair_index + 1}: "
+                f"overlap_px={overlap_px}, occluded_fraction={occluded_fraction:.4f} > 0.03"
+            )
 
     callout_records: list[dict[str, Any]] = []
     if callouts:
@@ -533,6 +551,8 @@ def compose_blender_3d_spread(
         "placements": placements,
         "callouts": callout_records,
         "cards": spread_cards,
+        "device_overlap_pixels": overlap_px,
+        "occluded_first_device_fraction": round(occluded_fraction, 6),
         "release_ready": False,
     }
     spread_manifest_path.write_text(json.dumps(spread_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -571,6 +591,8 @@ def compose_blender_3d_spread(
                 "master_crop": spread_cards[slot]["master_crop"],
                 "ui_pixels_repainted": False,
                 "intentional_bottom_bleed": True,
+                "device_overlap_pixels": overlap_px,
+                "occluded_first_device_fraction": round(occluded_fraction, 6),
             }
         )
 

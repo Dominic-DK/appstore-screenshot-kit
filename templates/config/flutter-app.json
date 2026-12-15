@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "app_name": "FlutterSample",
+  "bundle_id": "com.example.fluttersample",
+  "release_locales": ["en-US", "ko"],
+  "targets": {
+    "iphone": [1320, 2868],
+    "ipad": [2064, 2752]
+  },
+  "adapter": {
+    "kind": "flutter",
+    "app_name": "Runner",
+    "flutter_bin": "flutter",
+    "watch_paths": ["lib", "pubspec.yaml"],
+    "min_free_disk_gb": 15.0
+  },
+  "simulator": {
+    "runtime": "auto",
+    "device_types": {
+      "iphone": "auto",
+      "ipad": "auto"
+    },
+    "launch_args_mode": "-screenshotMode",
+    "launch_args_route": "-screenshotRoute",
+    "settle_seconds": 3.5
+  },
+  "theme": {
+    "brand_label": "FlutterSample",
+    "accent_hex": "#2563EB",
+    "show_counter": true
+  },
+  "pages": [
+    {"slug": "01-overview", "route": "overview", "intent": "Hero overview"},
+    {"slug": "02-insights", "route": "insights", "intent": "Detail view"}
+  ],
+  "copy": {
+    "en-US": {
+      "01-overview": ["Built for clarity.", "See your progress immediately after launch."],
+      "02-insights": ["Details that help.", "Understand trends with zero clutter."]
+    },
+    "ko": {
+      "01-overview": ["한눈에 들어오는 흐름.", "앱을 열자마자 오늘의 진행 상태를 확인하세요."],
+      "02-insights": ["필요한 정보만 선명하게.", "복잡한 차트 없이 핵심 변화만 살펴보세요."]
+    }
+  }
+}

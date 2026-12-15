@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "app_name": "SampleApp",
+  "bundle_id": "com.example.sampleapp",
+  "release_locales": ["en-US", "ko", "ja"],
+  "targets": {
+    "iphone": [1320, 2868],
+    "ipad": [2064, 2752]
+  },
+  "adapter": {
+    "kind": "xcode",
+    "project": "SampleApp.xcodeproj",
+    "scheme": "SampleApp",
+    "configuration": "Debug",
+    "watch_paths": ["SampleApp"],
+    "min_free_disk_gb": 15.0
+  },
+  "simulator": {
+    "runtime": "auto",
+    "device_types": {
+      "iphone": "auto",
+      "ipad": "auto"
+    },
+    "launch_args_mode": "-screenshotMode",
+    "launch_args_route": "-screenshotRoute",
+    "launch_args_locale": "-screenshotLocale",
+    "settle_seconds": 3.0
+  },
+  "theme": {
+    "brand_label": "SampleApp",
+    "accent_hex": "#BF4506",
+    "show_counter": true
+  },
+  "pages": [
+    {"slug": "01-home", "route": "home", "intent": "Primary value proposition"},
+    {"slug": "02-detail", "route": "detail", "intent": "Core workflow detail"}
+  ],
+  "copy": {
+    "en-US": {
+      "01-home": ["Focus on what matters.", "Capture and organize your day in one calm view."],
+      "02-detail": ["Every step in context.", "Review history and act without switching tabs."]
+    },
+    "ko": {
+      "01-home": ["중요한 일에 집중하세요.", "하루의 핵심 흐름을 한 화면에서 깔끔하게 정리합니다."],
+      "02-detail": ["모든 맥락을 한눈에.", "화면을 옮기지 않고 진행 기록을 바로 확인하세요."]
+    },
+    "ja": {
+      "01-home": ["大切なことに集中。", "毎日の流れをひとつの画面ですっきり整理。"],
+      "02-detail": ["履歴もすぐ確認。", "タブを切り替えずに進行状況を把握できます。"]
+    }
+  }
+}

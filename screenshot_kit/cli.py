@@ -11,6 +11,7 @@ import sys
 from .adapters import check_disk_headroom
 from .backgrounds import process_backgrounds
 from .compositor import compose_family
+from .presets import PRESET_NAMES
 from .schema import load_project_config
 from .screenshot_orchestrator import ScreenshotOrchestrator
 from .sheets import generate_review_sheets
@@ -116,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_comp.add_argument("--root")
     p_comp.add_argument("--device-family", choices=["iphone", "ipad"], required=True)
     p_comp.add_argument("--design", choices=["classic", "editorial", "blender-3d"], default="classic")
+    p_comp.add_argument("--preset", choices=list(PRESET_NAMES), help="Optional built-in visual style preset")
     p_comp.add_argument("--locales")
     p_comp.add_argument("--pose-dir", help="Pose manifest directory for design=blender-3d")
 
@@ -237,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
             config,
             args.device_family,
             design=args.design,
+            preset=args.preset,
             locales=_parse_list(args.locales),
             pose_manifest_dir=pose_dir,
         )

@@ -88,6 +88,16 @@ class CompositorAndBackgroundsTests(unittest.TestCase):
         self.assertEqual(sheets["sheets_created"], 2)
         self.assertTrue((self.root / sheets["gallery_html"]).is_file())
 
+    def test_all_five_builtin_presets_compose_cleanly(self) -> None:
+        from screenshot_kit.presets import PRESET_NAMES
+
+        for preset in PRESET_NAMES:
+            m = compose_family(self.root, self.config, "iphone", preset=preset)
+            self.assertEqual(len(m["cards"]), 4)
+            for card in m["cards"]:
+                self.assertFalse(card["ui_pixels_repainted"])
+                self.assertLess(card["text_bbox"][3] + 24, card["device_bbox"][1])
+
     def test_blender_3d_spread_slices_pixel_identical_cards(self) -> None:
         pose_dir = self.root / "review/poses"
         for loc in self.config.release_locales:

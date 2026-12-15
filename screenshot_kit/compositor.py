@@ -10,7 +10,7 @@ from typing import Any
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from .backgrounds import DEFAULT_GRADIENT, make_vertical_gradient
-from .presets import PRESET_NAMES, compose_preset_card
+from .presets import PRESET_NAMES, compose_preset_sequence
 from .schema import CalloutSpec, PageSpec, ProjectConfig, resolve_locale_spec, sha256_file
 
 
@@ -584,6 +584,7 @@ def compose_family(
     *,
     design: str = "classic",
     preset: str | None = None,
+    device_renders_by_locale: dict[str, dict[int, Path]] | None = None,
     locales: list[str] | None = None,
     raw_dir: Path | None = None,
     output_dir: Path | None = None,
@@ -638,6 +639,33 @@ def compose_family(
                 )
                 cards.extend(pair_cards)
         schema_ver = 3
+    elif preset:
+        for locale in selected_locales:
+            raw_paths = []
+            for page in config.pages:
+                rp = raw_root / locale / "raw" / family / f"{page.slug}-raw.png"
+                if not rp.is_file():
+                    raise FileNotFoundError(f"Missing raw capture: {rp}")
+                if raw_proof and sha256_file(rp) != raw_proof.get((locale, page.slug)):
+                    raise ValueError(f"Raw capture SHA-256 provenance mismatch: {rp}")
+                raw_paths.append(rp)
+            renders_map = (device_renders_by_locale or {}).get(locale)
+            cards.extend(
+                compose_preset_sequence(
+                    preset,
+                    raw_paths,
+                    locale,
+                    family,
+                    config,
+                    out_root,
+                    root=root,
+                    load_font_fn=load_locale_font,
+                    fit_headline_fn=_fit_headline,
+                    wrap_fn=wrap_text,
+                    device_renders=renders_map,
+                )
+            )
+        schema_ver = 2
     else:
         for locale in selected_locales:
             for idx, page in enumerate(config.pages):
@@ -647,22 +675,7 @@ def compose_family(
                 if raw_proof and sha256_file(raw_path) != raw_proof.get((locale, page.slug)):
                     raise ValueError(f"Raw capture SHA-256 provenance mismatch: {raw_path}")
                 out_card = out_root / locale / f"{family}-{page.slug}.png"
-                if preset:
-                    card = compose_preset_card(
-                        preset,
-                        raw_path,
-                        locale,
-                        page,
-                        idx,
-                        family,
-                        config,
-                        out_card,
-                        root=root,
-                        load_font_fn=load_locale_font,
-                        fit_headline_fn=_fit_headline,
-                        wrap_fn=wrap_text,
-                    )
-                elif design == "editorial":
+                if design == "editorial":
                     card = compose_editorial_card(raw_path, locale, page, idx, family, config, out_card, root=root)
                 elif design == "classic":
                     card = compose_classic_card(

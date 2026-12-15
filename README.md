@@ -1,44 +1,47 @@
 # appstore-screenshot-kit
 
-> 어떤 iOS 앱이든 **일회용 격리 시뮬레이터 + 5가지 내장 스타일 프리셋(및 3종 합성 엔진) + 12단계 SHA-256 봉인 게이트**로 재현 가능한 앱스토어 스크린샷 팩을 생성하는 범용 결정론 하네스 키트입니다.
+> 어떤 iOS 앱이든 **일회용 격리 시뮬레이터 + Blender Cycles 3D 티타늄 목업 + 5가지 다이나믹 멀티카드 스프레드 프리셋 + 12단계 SHA-256 봉인 게이트**로 재현 가능한 앱스토어 스크린샷 팩을 생성하는 범용 결정론 하네스 키트입니다.
 
-![5 Built-In Style Presets](docs/examples/hero-5-concepts.png)
+![5 Dynamic 3D Spread Presets](docs/examples/hero-5-concepts.png)
 
 Xcode, XcodeGen, SwiftPM, Flutter, React Native, Prebuilt `.app` 번들을 단일 설정 파일(`fastlane/screenshot-copy.json`)로 지원합니다.
-실제 출시 중인 iOS 앱 두 곳(`Askew`, `Readlate`)의 스크린샷 파이프라인을 `agent-doctor`로 진단해 드러난 비결정론 결함을 제거하고 범용 패키지로 통합했습니다.
+실제 출시 중인 iOS 앱 두 곳(`Askew`, `Readlate`)의 스크린샷 파이프라인을 `agent-doctor`로 진단해 비결정론 결함을 제거하고, Pinterest 및 Apple Design Award 수상작(`Structured`, `Flighty`, `Gentler Streak`, `Opal`) 레퍼런스 연구([docs/REFERENCES.md](docs/REFERENCES.md))를 바탕으로 2장 경계 횡단 3D 스프레드·상하 S커브·돌출 Bento 위젯 엔진까지 범용 패키지로 통합했습니다.
 
 ---
 
-## 5가지 합성 컨셉 예시 (내장 `--preset` 프리셋)
+## 5가지 다이나믹 컨셉 예시 (실제 Blender 3D + 내장 `--preset`)
 
-아래 예시는 가상 인앱 화면을 합성해 `python3 examples/generate_showcase.py`로 100% 결정론 코드 생성한 결과물입니다. 실제 앱 시뮬레이터 캡처에도 `--preset <이름>` 옵션 하나로 바로 적용할 수 있습니다.
+아래 예시는 가상 인앱 화면 20종을 합성한 뒤 `screenshot_kit/blender_rig.py`로 **실제 Blender Cycles 3D 티타늄 iPhone 하드웨어**를 렌더링하고 `python3 examples/generate_showcase.py`로 100% 결정론 코드 생성한 결과물입니다.
 
-### 01. Warm Editorial (`--preset warm-editorial`)
-독서·노트·생산성 앱에 어울리는 종이 톤 팔레트와 마지막 다크 대비 카드 구성입니다.
-![Warm Editorial Showcase](docs/examples/concept-01-warm-editorial.png)
+### 01. 3D Diptych Spread (`--preset 3d-diptych`)
+2장씩 `2W x H` 마스터로 묶어 3D 실버 티타늄 기기와 확대 콜아웃이 카드 경계를 자연스럽게 넘나드는 2+2 에디토리얼 스프레드입니다.
+![3D Diptych Showcase](docs/examples/concept-01-3d-diptych.png)
 
-### 02. Obsidian Pro (`--preset obsidian-pro`)
-개발자 도구·모니터링·AI 유틸리티 앱용 다크 스튜디오 그라데이션과 앰비언트 글로우 구성입니다.
-![Obsidian Pro Showcase](docs/examples/concept-02-obsidian-pro.png)
+### 02. Kinetic S-Curve Panorama (`--preset kinetic-scurve`)
+4장 전체를 가로지르는 스피드 트랙 위에 상단·하단 헤드라인과 3D 블랙 티타늄 기기가 S커브로 교차하며, 4번 카드는 상·하단 듀얼 분할 히어로로 마무리합니다.
+![Kinetic S-Curve Showcase](docs/examples/concept-02-kinetic-scurve.png)
 
-### 03. Panoramic 3D Tilt + Callout (`--preset panoramic-3d`)
-Blender 없이 순수 Pillow 투영 변환만으로 3D 기울임과 핵심 영역 확대 콜아웃 타일을 합성합니다.
-![Panoramic 3D Showcase](docs/examples/concept-03-panoramic-3d.png)
+### 03. Cinema Flight-Deck (`--preset cinema-flightdeck`)
+시안 림라이트 3D 블랙 티타늄 기기가 1-2번 경계를 가로지르고, 3번 돌출 Bento 스택과 4번 상·하단 듀얼 하드웨어 분할(Live Activity)로 이어지는 다크 스튜디오 구성입니다.
+![Cinema Flight-Deck Showcase](docs/examples/concept-03-cinema-flightdeck.png)
 
-### 04. Pastel Aurora (`--preset pastel-aurora`)
-루틴·웰니스·라이프스타일 앱용 밝은 파스텔 메시 배경(상단 카피 영역 대비 보장)과 화이트 세라믹 베젤 구성입니다.
-![Pastel Aurora Showcase](docs/examples/concept-04-pastel-aurora.png)
+### 04. Bento Pop-Out & Stickers (`--preset bento-popout`)
+고채도 컬러 블록 2+2 페어, 기울어진 스티커 배지, 베젤 밖으로 튀어나와 카드 경계를 잇는 플로팅 Bento 위젯 구성입니다.
+![Bento Pop-Out Showcase](docs/examples/concept-04-bento-popout.png)
 
-### 05. Swiss Bold Grid (`--preset swiss-bold`)
-피트니스·스포츠·데이터 앱용 고대비 컬러 블록과 스위스 타이포그래피 그리드 구성입니다.
-![Swiss Bold Showcase](docs/examples/concept-05-swiss-bold.png)
+### 05. Fintech Dual-Phone Duet (`--preset fintech-duet`)
+1-2번 카드 경계에 두 대의 3D 기기가 앞뒤로 겹치는 듀엣 구도와 상단·하단 대각선 카피 밸런스, 떠 있는 메탈 카드 콜아웃 구성입니다.
+![Fintech Duet Showcase](docs/examples/concept-05-fintech-duet.png)
 
 ```bash
-# 5가지 쇼케이스 예시 이미지 직접 재생성
-python3 examples/generate_showcase.py
+# 1) 헤드리스 Blender Cycles로 내 앱 실제 스크린샷을 3D 티타늄 기기에 자동 렌더
+appstore-screenshot-kit render-3d --config fastlane/screenshot-copy.json --locale ko --finish silver-titanium
 
-# 내 앱에 프리셋 바로 적용
-appstore-screenshot-kit compose --config fastlane/screenshot-copy.json --device-family iphone --preset warm-editorial
+# 2) 다이나믹 멀티카드 스프레드 프리셋 적용 (3d-diptych | kinetic-scurve | cinema-flightdeck | bento-popout | fintech-duet)
+appstore-screenshot-kit compose --config fastlane/screenshot-copy.json --device-family iphone --preset 3d-diptych
+
+# 3) 위 5가지 쇼케이스 예시 이미지 직접 재생성
+python3 examples/generate_showcase.py
 ```
 
 ---

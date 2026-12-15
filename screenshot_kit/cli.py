@@ -10,6 +10,7 @@ import sys
 
 from .adapters import check_disk_headroom
 from .backgrounds import process_backgrounds
+from .blender_rig import render_3d_device_batch
 from .compositor import compose_family
 from .presets import PRESET_NAMES
 from .schema import load_project_config
@@ -117,9 +118,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_comp.add_argument("--root")
     p_comp.add_argument("--device-family", choices=["iphone", "ipad"], required=True)
     p_comp.add_argument("--design", choices=["classic", "editorial", "blender-3d"], default="classic")
-    p_comp.add_argument("--preset", choices=list(PRESET_NAMES), help="Optional built-in visual style preset")
+    p_comp.add_argument("--preset", choices=list(PRESET_NAMES), help="Optional built-in dynamic multi-card spread preset")
     p_comp.add_argument("--locales")
     p_comp.add_argument("--pose-dir", help="Pose manifest directory for design=blender-3d")
+
+    p_r3d = sub.add_parser("render-3d", help="Render procedural Cycles 3D Titanium iPhone hardware poses via headless Blender")
+    p_r3d.add_argument("--config", default="fastlane/screenshot-copy.json")
+    p_r3d.add_argument("--root")
+    p_r3d.add_argument("--locale", required=True)
+    p_r3d.add_argument("--finish", choices=["silver-titanium", "black-titanium", "warm-titanium"], default="silver-titanium")
+    p_r3d.add_argument("--samples", type=int, default=20)
+    p_r3d.add_argument("--out-dir", default="review/blender-3d-renders")
+    p_r3d.add_argument("--blender-bin")
 
     p_sh = sub.add_parser("sheets", help="Generate review contact sheets and offline HTML gallery")
     p_sh.add_argument("--config", default="fastlane/screenshot-copy.json")
@@ -230,6 +240,32 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "backgrounds":
         rep = process_backgrounds(root, config)
         print(json.dumps(rep, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "render-3d":
+        out_dir = Path(args.out_dir)
+        out_dir = out_dir if out_dir.is_absolute() else (root / out_dir)
+        raw_dir = root / config.raw_dir / args.locale / "raw/iphone"
+        default_angles = [[-4, -14, -9], [-4, -12, -6], [-4, 14, 9], [-4, 12, 6]]
+        jobs = []
+        for idx, page in enumerate(config.pages):
+            rp = raw_dir / f"{page.slug}-raw.png"
+            jobs.append(
+                {
+                    "id": f"{args.locale}-{idx:02d}-{page.slug}",
+                    "finish": args.finish,
+                    "xyz": default_angles[idx % len(default_angles)],
+                    "raw_path": str(rp.resolve()),
+                    "out_path": str((out_dir / args.locale / f"{idx:02d}-{page.slug}.png").resolve()),
+                }
+            )
+        res = render_3d_device_batch(
+            jobs,
+            out_dir / args.locale / "final-poses.json",
+            samples=args.samples,
+            blender_bin=args.blender_bin,
+        )
+        print(json.dumps({"status": "passed", "renders": len(res.get("records", []))}, ensure_ascii=False))
         return 0
 
     if args.command == "compose":

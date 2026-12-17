@@ -13,7 +13,8 @@ from unittest import mock
 from PIL import Image, ImageDraw
 
 from screenshot_kit import presets
-from screenshot_kit.blender_rig import pages_needing_devices
+from screenshot_kit.blender_rig import pages_needing_devices, pose_manifest_path
+from screenshot_kit.compositor import compose_family
 from screenshot_kit.cli import main
 from screenshot_kit.schema import ADAPTER_KINDS, load_project_config, sha256_file
 
@@ -117,6 +118,53 @@ class PackFlowTests(unittest.TestCase):
             code, out = self._run(*command, "--preset", PRESET, "--design", "blender-3d")
             self.assertEqual(code, 1, out)
             self.assertIn("not both", out)
+
+    def test_blender_3d_rejects_renders_made_before_the_pages_were_reordered(self) -> None:
+        with mock.patch("screenshot_kit.blender_rig.render_3d_device_batch", side_effect=self._fake_blender):
+            self.assertEqual(self._run("render-3d")[0], 0)
+        doc = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        doc["pages"][0], doc["pages"][1] = doc["pages"][1], doc["pages"][0]
+        self.cfg_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        code, out = self._run("compose", "--device-family", "iphone", "--design", "blender-3d")
+        self.assertEqual(code, 1, out)
+        self.assertIn("page order", out)
+
+    def test_blender_3d_reads_captures_from_the_raw_folder_it_was_given(self) -> None:
+        moved = self.root / "elsewhere"
+        (self.root / "fastlane/screenshots").rename(moved)
+        jobs = [
+            {"id": f"{loc}-{i}", "locale": loc, "index": i, "slug": slug,
+             "raw_path": str(moved / loc / "raw/iphone" / f"{slug}-raw.png"),
+             "out_path": str(self.root / "renders" / loc / f"{slug}.png")}
+            for loc in ("ko", "en-US") for i, slug in enumerate(SLUGS)
+        ]
+        doc = self._fake_blender(jobs, None)
+        for rec in doc["records"]:
+            rec.update(quad=[[150, 50], [750, 50], [750, 1350], [150, 1350]], xyz=[0, -12, -8], camera_lens=85.0)
+        for loc in ("ko", "en-US"):
+            path = pose_manifest_path(self.root / "renders", loc)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"records": [r for r in doc["records"] if r["locale"] == loc]}), encoding="utf-8")
+        report = compose_family(
+            self.root, self.config, "iphone", design="blender-3d",
+            raw_dir=moved, pose_manifest_dir=self.root / "renders",
+        )
+        self.assertEqual(len(report["cards"]), len(SLUGS) * 2)
+
+    def test_an_odd_page_count_stops_blender_3d_before_any_capture_or_render(self) -> None:
+        doc = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        doc["pages"] = doc["pages"][:3]
+        for locale in doc["copy"]:
+            doc["copy"][locale].pop(SLUGS[3])
+        self.cfg_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        blender = mock.Mock(side_effect=AssertionError("Blender must not start"))
+        with mock.patch("screenshot_kit.blender_rig.render_3d_device_batch", blender):
+            code, out = self._run("orchestrate", "--design", "blender-3d", "--skip-capture")
+        self.assertEqual(code, 1, out)
+        self.assertIn("even number of pages", out)
+        report, _ = json.JSONDecoder().raw_decode(out)  # log lines follow the report
+        self.assertEqual([(s["stage"], s["status"]) for s in report["stages"]], [("preflight", "failed")])
+        blender.assert_not_called()
 
     def test_every_design_rejects_a_subtitle_longer_than_three_lines(self) -> None:
         with mock.patch("screenshot_kit.blender_rig.render_3d_device_batch", side_effect=self._fake_blender):

@@ -162,7 +162,7 @@ python3 $KIT validate
 | `react-native` | React Native 워크스페이스 | `xcodebuild`와 `FORCE_BUNDLING=1` |
 | `prebuilt` | Tuist, Bazel, Expo, CI에서 만든 `.app` | 빌드 없이 바로 캡처 |
 
-`xcodegen`은 실제 앱 빌드부터 출시 검증까지 이 저장소에서 확인했습니다. 나머지는 빌드 명령 구성만 단위 테스트로 확인합니다. Xcode로 빌드하는 네 가지 방식은 개발자 계정이 필요 없는 임시 서명을 씁니다.
+`xcodegen`은 저장소 밖의 시험 앱으로 빌드부터 출시 검증까지 확인했습니다. 시험 앱은 저장소에 들어 있지 않습니다. 나머지는 빌드 명령 구성만 단위 테스트로 확인합니다. Xcode로 빌드하는 네 가지 방식은 개발자 계정이 필요 없는 임시 서명을 씁니다.
 
 `watch_paths`에 소스 폴더를 적으면 캡처 뒤 소스가 바뀌었는지 검사합니다. 파일이 없는 경로를 적으면 `preflight`가 실패합니다.
 

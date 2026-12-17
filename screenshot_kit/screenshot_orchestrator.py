@@ -20,7 +20,7 @@ from .blender_rig import (
     pages_needing_devices,
     render_project_devices,
 )
-from .compositor import compose_family
+from .compositor import compose_family, design_problems
 from .runtime_guard import SimulatorCrashError, capture_evidence, utc_now
 from .schema import ProjectConfig, load_project_config
 from .sheets import generate_review_sheets
@@ -168,6 +168,8 @@ class ScreenshotOrchestrator:
             problems = [] if self.skip_capture else find_adapter_problems(self.root, self.config.adapter)
             if not self.skip_capture and not self.config.bundle_id:
                 problems.append("bundle_id is not set")
+            if "iphone" in self.families:
+                problems += design_problems(self.config, *self._look_for("iphone"))
             if self._needs_3d:
                 try:
                     find_blender_executable()

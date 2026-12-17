@@ -284,6 +284,18 @@ def compose_editorial_card(
     }
 
 
+def design_problems(config: ProjectConfig, design: str, preset: str | None) -> list[str]:
+    """What stops a design from laying out this config. `orchestrate` asks before it builds or captures anything."""
+    problems = []
+    if design == "blender-3d" and preset:
+        problems.append("Choose either --design blender-3d or --preset, not both")
+    if design == "blender-3d" and len(config.pages) % 2:
+        problems.append(f"--design blender-3d lays pages out in pairs, so it needs an even number of pages, not {len(config.pages)}")
+    if preset and len(config.pages) < 2:
+        problems.append(f"Preset {preset!r} needs at least 2 pages")
+    return problems
+
+
 def compose_blender_3d_spread(
     pose_manifest_path: Path,
     locale: str,
@@ -295,6 +307,7 @@ def compose_blender_3d_spread(
     *,
     root: Path,
     callouts: dict[int, CalloutSpec] | None = None,
+    raw_root: Path | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Compose a 2-card opposing 3D spread master (2W x H) and slice pixel-exact W x H upload cards."""
     w, h = config.targets[family]
@@ -353,15 +366,21 @@ def compose_blender_3d_spread(
     placements: list[dict[str, Any]] = []
     alphas: list[Image.Image] = []
     for slot, page_idx in enumerate(page_indices):
-        rec = next(r for r in pose_doc["records"] if int(r["index"]) == page_idx)
+        slug = config.pages[page_idx].slug
+        rec = next((r for r in pose_doc["records"] if int(r["index"]) == page_idx), None)
+        if rec is None:
+            raise ValueError(f"No 3D render of {locale}/{slug} in {pose_manifest_path}. Run `render-3d` again.")
         asset_path = Path(rec["asset"])
         asset_path = asset_path if asset_path.is_absolute() else (root / asset_path)
         if sha256_file(asset_path) != rec["asset_sha256"]:
             raise ValueError(f"3D device render SHA-256 mismatch: {asset_path}")
+        # The render must show this page's capture: after the pages are reordered, index N is another screen.
         raw_path = Path(rec["raw_path"])
         raw_path = raw_path if raw_path.is_absolute() else (root / raw_path)
+        current_raw = (raw_root or root / config.raw_dir) / locale / "raw" / family / f"{slug}-raw.png"
+        if rec.get("slug", slug) != slug or raw_path.resolve() != current_raw.resolve():
+            raise ValueError(f"3D renders no longer match the page order for {locale}. Run `render-3d` again.")
         if sha256_file(raw_path) != rec["raw_sha256"]:
-            slug = config.pages[page_idx].slug
             raise ValueError(f"3D render of {locale}/{slug} shows an older capture. Run `render-3d` again.")
         device = Image.open(asset_path).convert("RGBA")
         alpha_box = device.getchannel("A").getbbox()
@@ -581,11 +600,10 @@ def compose_family(
         raw_proof = {(c["locale"], c["slug"]): c["sha256"] for c in raw_doc.get("captures", [])}
 
     cards: list[dict[str, Any]] = []
-    if design == "blender-3d" and preset:
-        raise ValueError("Choose either --design blender-3d or --preset, not both")
+    problems = design_problems(config, design, preset)
+    if problems:
+        raise ValueError("; ".join(problems))
     if design == "blender-3d":
-        if len(config.pages) % 2 != 0:
-            raise ValueError("blender-3d spread design requires an even number of pages")
         review_root = root / config.review_dir / f"blender-3d-{family}"
         for locale in selected_locales:
             pose_file = pose_manifest_path(render_root, locale)
@@ -604,6 +622,7 @@ def compose_family(
                     out_root,
                     root=root,
                     callouts=config.callouts,
+                    raw_root=raw_root,
                 )
                 cards.extend(pair_cards)
         schema_ver = 3

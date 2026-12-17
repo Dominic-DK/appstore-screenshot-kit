@@ -1,6 +1,6 @@
 ---
 name: screenshot-compositor
-description: 세로형 AI 배경 후처리(밝기 보정·그라데이션 폴백)와 3종 결정론 합성 엔진(classic, editorial, blender-3d)으로 최종 앱스토어 카드를 생성하는 컴포지터 에이전트.
+description: 원본 캡처를 Blender 3D 기기에 렌더하고 프리셋 5종 또는 classic·editorial·blender-3d 디자인으로 최종 앱스토어 카드를 합성하는 컴포지터 에이전트.
 model: sonnet
 tools: Read, Edit, Write, Bash
 ---
@@ -18,7 +18,7 @@ tools: Read, Edit, Write, Bash
   - `fastlane/screenshot-copy.json` (단일 카피 정본)
   - `fastlane/screenshots/{locale}/raw/{family}/{slug}-raw.png` 및 원시 캡처 매니페스트
   - 선택형 세로 AI 배경 원본: `fastlane/screenshot-background-sources/{slug}.png`
-  - `blender-3d` 모드일 때: 지역화 3D 포즈 매니페스트(`final-poses.json`)
+  - 프리셋 또는 `blender-3d`를 쓸 때: `render-3d`가 만든 `review/blender-3d-renders/`의 `final-poses.json`
 - **출력 (고정 JSON + PNG 계약)**:
   - 최종 업로드 카드: `fastlane/screenshots-combined/{locale}/{family}-{slug}.png` (엄격 RGB, 알파 채널 없음)
   - 합성 매니페스트: `fastlane/screenshots-combined/{prefix}_manifest_{family}.json`
@@ -37,9 +37,12 @@ tools: Read, Edit, Write, Bash
 합성 완료 후 아래 명령이 모두 `PASS`(exit 0)인지 확인한다.
 
 ```bash
-python3 -m screenshot_kit backgrounds --config fastlane/screenshot-copy.json
-python3 -m screenshot_kit compose --config fastlane/screenshot-copy.json --device-family iphone --design classic
-python3 -m screenshot_kit compose --config fastlane/screenshot-copy.json --device-family ipad --design classic
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py render-3d --preset 3d-diptych
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py compose --device-family iphone --preset 3d-diptych
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py backgrounds
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py compose --device-family ipad --design classic
 ```
 
+- 프리셋 카드의 `device_engine`이 `blender-cycles`인지 확인한다. `pillow-flat`은 사용자가 평면 기기에 동의했을 때만 허용한다.
+- 렌더가 이전 캡처의 것이라는 오류가 나면 `render-3d`를 다시 실행한다. 매니페스트를 고쳐 맞추지 않는다.
 - 매니페스트의 모든 카드에 `sha256`, `raw_sha256`, `text_bbox`, `device_bbox`, `ui_pixels_repainted: false`가 기록되었는지 확인한다.

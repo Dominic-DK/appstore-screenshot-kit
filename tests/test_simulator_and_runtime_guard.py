@@ -6,11 +6,13 @@ import datetime
 import json
 import os
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 
 from screenshot_kit.runtime_guard import (
     RuntimeMonitor,
+    capture_evidence,
     capture_timestamp,
     is_known_system_crash,
     scan_runtime_reports,
@@ -19,6 +21,8 @@ from screenshot_kit.simulator import (
     finish_capture,
     select_device_type,
     select_ios_runtime,
+    use_full_screen_apps,
+    wait_for_receipt,
 )
 
 OWNED = "881CF947-F2E9-4E8C-B026-0DFBE1C428DF"
@@ -30,8 +34,18 @@ def _stamp(val: float) -> str:
     return datetime.datetime.fromtimestamp(val, datetime.timezone.utc).isoformat()
 
 
-def _body(udid: str = OWNED, at: float = 900.0, signal_name: str = "SIGTRAP") -> dict:
+POSTER_SYMBOLS = (
+    "+[NSURL(PosterFoundation) pf_posterPathInstanceURLForVersionsURL:version:].cold.1",
+    "-[PBFPosterModelStoreCoordinator _accessQueue_configureFileSystemForNewContents:atPath:error:]",
+)
+
+
+def _body(
+    udid: str = OWNED, at: float = 900.0, signal_name: str = "SIGTRAP", symbols: tuple[str, ...] = POSTER_SYMBOLS
+) -> dict:
     return {
+        "faultingThread": 0,
+        "threads": [{"frames": [{"symbol": s} for s in symbols]}],
         "coalitionName": PREFIX + udid,
         "procName": "PosterBoard",
         "captureTime": _stamp(at),
@@ -119,6 +133,60 @@ class SimulatorAndRuntimeGuardTests(unittest.TestCase):
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["cleanup"]["deleted_owned_device"], OWNED)
         self.assertIn(["xcrun", "simctl", "delete", OWNED], cmds)
+
+    def test_unfamiliar_fault_in_a_known_process_is_not_waved_through(self) -> None:
+        _write_ips(self.path / "owned.ips", _body(symbols=("someNewAssertion()",)))
+        self.assertFalse(is_known_system_crash(scan_runtime_reports(OWNED, 0, self.path)["crashes"][0]))
+
+        usage = {
+            "process": "UsageTrackingAgent",
+            "exception": "EXC_BREAKPOINT",
+            "signal": "SIGTRAP",
+            "capture_time": _stamp(900.0),
+            "symbols": [
+                "_assertionFailure(_:_:file:line:flags:)",
+                "_dispatch_client_callout",
+                "_dispatch_once_callout",
+            ],
+        }
+        self.assertTrue(is_known_system_crash(usage))
+        self.assertFalse(is_known_system_crash({**usage, "symbols": usage["symbols"][::-1]}))
+
+    def test_known_faults_count_as_evidence_only_with_the_explicit_opt_in(self) -> None:
+        _write_ips(self.path / "owned.ips", _body())
+        crash = scan_runtime_reports(OWNED, 0, self.path)["crashes"][0]
+        doc = {
+            "status": "failed",
+            "runtime_status": "crash_detected",
+            "capture_finished": True,
+            "known_system_probe": True,
+            "runtime_crashes": [crash],
+        }
+        self.assertEqual(capture_evidence(doc), "known_system_faults")
+        self.assertEqual(capture_evidence({**doc, "known_system_probe": False}), "unusable")
+        self.assertEqual(capture_evidence({**doc, "cleanup_errors": ["delete"]}), "unusable")
+        app_crash = {**crash, "process": "MyApp"}
+        self.assertEqual(capture_evidence({**doc, "runtime_crashes": [crash, app_crash]}), "unusable")
+
+    def test_full_screen_setting_touches_only_the_owned_ipad(self) -> None:
+        devices = {"iOS": [{"udid": u, "dataPath": str(self.path / u)} for u in (OTHER, OWNED)]}
+        use_full_screen_apps(OWNED, cwd=self.path, runner=lambda *a, **k: json.dumps({"devices": devices}))
+        prefs = self.path / OWNED / "Library/Preferences/com.apple.springboard.plist"
+        self.assertIs(plistlib.loads(prefs.read_bytes())["SBChamoisWindowingEnabled"], False)
+        self.assertFalse((self.path / OTHER).exists())
+
+    def test_receipt_wait_needs_the_requested_route_to_be_ready(self) -> None:
+        receipt = self.path / "receipt.json"
+        ticks = iter(range(100))
+
+        def clock() -> float:
+            return float(next(ticks))
+
+        receipt.write_text(json.dumps({"ready": True, "page": "other"}), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "never reported route 'home'"):
+            wait_for_receipt(receipt, "home", 3, sleep=lambda _: None, clock=clock)
+        receipt.write_text(json.dumps({"ready": True, "page": "home"}), encoding="utf-8")
+        self.assertTrue(wait_for_receipt(receipt, "home", 3, sleep=lambda _: None, clock=clock)["ready"])
 
 
 if __name__ == "__main__":

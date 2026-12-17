@@ -15,6 +15,7 @@ from typing import Any
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .backgrounds import make_vertical_gradient
+from .fonts import draw_line, fit_headline, load_locale_font, wrap_text
 from .schema import ProjectConfig, sha256_file
 
 PRESET_NAMES: tuple[str, ...] = (
@@ -24,6 +25,80 @@ PRESET_NAMES: tuple[str, ...] = (
     "bento-popout",
     "fintech-duet",
 )
+
+# Hardware finish, rim light, and Euler pose per page. `render-3d --preset` and the showcase both read this
+# table, so the devices a preset was designed around are the ones it is composed with.
+# Pages 1-2 use poses 0-1; later pages repeat poses 2-3, matching how every preset lays out its later pairs.
+PRESET_RENDER_SPECS: dict[str, dict[str, Any]] = {
+    "3d-diptych": {
+        "finish": "silver-titanium",
+        "rim_color": [1.0, 0.94, 0.88],
+        "rim_energy": 1600,
+        "poses": [[0, -12, -8], [0, -12, -8], [0, 12, 8], [0, 12, 8]],
+        "repeat_from": 0,
+    },
+    "kinetic-scurve": {
+        "finish": "black-titanium",
+        "rim_color": [0.72, 0.96, 0.35],
+        "rim_energy": 2100,
+        "poses": [[-4, -11, -6], [4, 11, 6], [-4, -11, -6], [4, 11, 6]],
+        "repeat_from": 0,
+    },
+    "cinema-flightdeck": {
+        "finish": "black-titanium",
+        "rim_color": [0.35, 0.84, 1.0],
+        "rim_energy": 2100,
+        "poses": [[0, 0, 0], [-5, 14, 7], [-4, -10, -5], [0, 0, 0]],
+        "repeat_from": 2,
+    },
+    "bento-popout": {
+        "finish": "silver-titanium",
+        "rim_color": [1.0, 0.88, 0.85],
+        "rim_energy": 1600,
+        "poses": [[-3, -10, -6], [-3, -10, -6], [-3, 10, 6], [-3, 10, 6]],
+        "repeat_from": 2,
+    },
+    "fintech-duet": {
+        "finish": "silver-titanium",
+        "rim_color": [0.80, 0.85, 1.0],
+        "rim_energy": 1600,
+        "poses": [[-4, -12, -7], [-4, -12, -7], [-3, -9, -5], [-3, -9, -5]],
+        "repeat_from": 2,
+    },
+}
+
+# Pages a preset shows as a flat native viewport, so no hardware render is needed for them.
+PRESET_DEVICELESS_PAGES: dict[str, frozenset[int]] = {"cinema-flightdeck": frozenset({0})}
+
+
+# Where `kinetic-scurve` starts the headline on cards whose phone hangs from the top.
+KINETIC_LOW_HEADLINE_Y = 0.735
+
+
+def kinetic_track_height(boundary: int) -> float:
+    """Height of the speed track where it crosses a card edge, as a fraction of the card.
+
+    Both edges of a card with a low headline stay above that headline, so the track never runs through its text.
+    """
+    if boundary == 0:
+        return 0.76
+    return (0.68, 0.48, 0.68, 0.36)[boundary % 4]
+
+
+def preset_pose(preset: str, page_index: int) -> list[int]:
+    """Return the Euler pose a preset was designed around for this page, repeating for longer sequences."""
+    spec = PRESET_RENDER_SPECS[preset]
+    poses, start = spec["poses"], spec["repeat_from"]
+    if page_index < len(poses):
+        return poses[page_index]
+    return poses[start + (page_index - start) % (len(poses) - start)]
+
+
+def _for_locale(meta: dict[str, Any], locale: str) -> dict[str, Any]:
+    """Read `{slug: value}` settings, letting a `{locale: {slug: value}}` block override them per language."""
+    shared = {k: v for k, v in meta.items() if not isinstance(v, dict)}
+    localized = meta.get(locale)
+    return {**shared, **localized} if isinstance(localized, dict) else shared
 
 
 def _fallback_3d_phone(raw_path: Path, angle_z: float = 0.0, dark_bezel: bool = False) -> Image.Image:
@@ -99,7 +174,8 @@ def _paste_with_studio_shadow(
 def _draw_tilted_pill(
     canvas: Image.Image,
     text: str,
-    font,
+    locale: str,
+    size: int,
     xy: tuple[int, int],
     *,
     bg_hex: str,
@@ -109,6 +185,7 @@ def _draw_tilted_pill(
     pad_y: int = 16,
 ) -> list[int]:
     """Draw a vibrant tilted sticker/pill badge and return its bounding box on master."""
+    font = load_locale_font(locale, size, bold=True, text=text)[0]
     probe = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
     bbox = probe.textbbox((0, 0), text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
@@ -134,35 +211,30 @@ def _draw_dual_headline(
     ink: str,
     accent: str,
     muted: str,
-    load_font_fn,
-    fit_headline_fn,
-    wrap_fn,
     start_size: int = 118,
     sub_size: int = 36,
-    align: str = "left",
+    align: str = "start",
     accent_last_line: bool = True,
 ) -> list[int]:
     """Render mixed-weight, dual-color high-impact display typography without repetitive template counters."""
-    _, _, t_size, t_lines = fit_headline_fn(
+    _, _, t_size, t_lines = fit_headline(
         draw, title, locale, max_w, start_size=start_size, min_size=68, max_lines=3, editorial=True
     )
     cur_y = y
     for i, line in enumerate(t_lines):
         use_bold = (i > 0) or (len(t_lines) == 1)
-        f = load_font_fn(locale, t_size, bold=use_bold, editorial=True)[0]
-        lw = draw.textlength(line, font=f)
-        lx = x + (max_w - lw) / 2 if align == "center" else x
+        f = load_locale_font(locale, t_size, bold=use_bold, editorial=True, text=title)[0]
         col = accent if (accent_last_line and i == len(t_lines) - 1 and len(t_lines) > 1) else ink
-        draw.text((round(lx), cur_y), line, font=f, fill=col)
+        draw_line(draw, x, cur_y, max_w, line, font=f, fill=col, locale=locale, align=align)
         cur_y += round(t_size * 1.16)
 
     cur_y += 24
-    sub_fnt = load_font_fn(locale, sub_size, bold=False)[0]
-    s_lines = wrap_fn(draw, sub, sub_fnt, max_w, locale)
-    for line in s_lines[:3]:
-        lw = draw.textlength(line, font=sub_fnt)
-        lx = x + (max_w - lw) / 2 if align == "center" else x
-        draw.text((round(lx), cur_y), line, font=sub_fnt, fill=muted)
+    sub_fnt = load_locale_font(locale, sub_size, bold=False, text=sub)[0]
+    s_lines = wrap_text(draw, sub, sub_fnt, max_w, locale)
+    if len(s_lines) > 3:
+        raise ValueError(f"Subtitle overflow for {locale}: {sub!r} needs {len(s_lines)} lines (max 3)")
+    for line in s_lines:
+        draw_line(draw, x, cur_y, max_w, line, font=sub_fnt, fill=muted, locale=locale, align=align)
         cur_y += round(sub_size * 1.38)
     return [x, y, x + max_w, cur_y]
 
@@ -399,22 +471,25 @@ def compose_preset_sequence(
     out_root: Path,
     *,
     root: Path,
-    load_font_fn,
-    fit_headline_fn,
-    wrap_fn,
     device_renders: dict[int, Path] | None = None,
 ) -> list[dict[str, Any]]:
     """Compose a full multi-card dynamic spread sequence (2+2 diptychs or 4-card panorama) and slice."""
     if preset not in PRESET_NAMES:
         raise ValueError(f"Unknown preset {preset!r}. Valid: {PRESET_NAMES}")
+    if family != "iphone":
+        raise ValueError(
+            f"Preset {preset!r} draws iPhone hardware, so it cannot frame {family} screens. "
+            "Use --design classic or --design editorial for this family."
+        )
     w, h = config.targets[family]
     renders = device_renders or {}
     n = len(config.pages)
     if n < 2:
         raise ValueError(f"Dynamic spread preset {preset!r} requires at least 2 pages")
 
-    callouts_meta: dict[str, Any] = config.extra.get("preset_callouts") or {}
-    badges_meta: dict[str, str] = config.extra.get("preset_badges") or {}
+    callouts_meta = _for_locale(config.extra.get("preset_callouts") or {}, locale)
+    # Badges are marketing claims, so only text the project wrote itself is ever printed.
+    badges_meta = _for_locale(config.extra.get("preset_badges") or {}, locale)
     all_cards: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------
@@ -445,12 +520,12 @@ def compose_preset_sequence(
                 page = config.pages[pidx]
                 title, sub = config.copy[locale][page.slug]
                 x0 = slot * w + 92
-                bf = load_font_fn(locale, 34, bold=True, editorial=True)[0]
-                draw.text((x0, 96), config.theme.brand_label, font=bf, fill=accent)
+                if config.theme.brand_label:
+                    bf = load_locale_font(locale, 34, bold=True, editorial=True, text=config.theme.brand_label)[0]
+                    draw_line(draw, x0, 96, w - 184, config.theme.brand_label, font=bf, fill=accent, locale=locale)
                 tb = _draw_dual_headline(
                     draw, x0, round(h * 0.058), title, sub, locale, w - 184,
                     ink=ink, accent=accent, muted=muted,
-                    load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                     start_size=118, sub_size=36,
                 )
                 guard.register_text([x0, 96, tb[2], tb[3]], pad=20)
@@ -514,11 +589,10 @@ def compose_preset_sequence(
 
         vec = Image.new("RGBA", (mw, h), (0, 0, 0, 0))
         vd = ImageDraw.Draw(vec)
-        wave_y = [0.76, 0.48, 0.68, 0.36]
-        pts = [(round(mw * i / max(1, n)), round(h * wave_y[i % len(wave_y)])) for i in range(n + 1)]
+        pts = [(w * i, round(h * kinetic_track_height(i))) for i in range(n + 1)]
         vd.line(pts, fill=(190, 242, 100, 190), width=22)
         vd.line([(px, py + 44) for px, py in pts], fill=(56, 189, 248, 125), width=9)
-        master.alpha_composite(vec)
+        master.alpha_composite(vec.filter(ImageFilter.GaussianBlur(1.2)))  # ImageDraw lines have jagged edges
 
         guard = SpreadLayoutGuard((mw, h), w)
         draw = ImageDraw.Draw(master)
@@ -530,17 +604,16 @@ def compose_preset_sequence(
 
             if idx % 2 == 0:
                 # Cards 1 & 3: Top badge + Top headline + Bottom-rising 3D phone
-                pill_bg = "#BEF264" if idx == 0 else "#38BDF8"
-                pill_txt = badges_meta.get(page.slug, "LIVE GPS TRACK" if idx == 0 else "ZONE 4 · 164 BPM")
-                pbox = _draw_tilted_pill(
-                    master, pill_txt, load_font_fn(locale, 28, bold=True)[0],
-                    (x0, round(h * 0.038)), bg_hex=pill_bg, fg_hex="#0F172A", angle=-2.2,
-                )
-                guard.register_text(pbox, pad=16)
+                if page.slug in badges_meta:
+                    pbox = _draw_tilted_pill(
+                        master, badges_meta[page.slug], locale, 28,
+                        (x0, round(h * 0.038)), bg_hex="#BEF264" if idx == 0 else "#38BDF8",
+                        fg_hex="#0F172A", angle=-2.2,
+                    )
+                    guard.register_text(pbox, pad=16)
                 tb = _draw_dual_headline(
                     draw, x0, round(h * 0.072), title, sub, locale, w - 176,
                     ink="#FFFFFF", accent="#BEF264", muted="#CBD5E1",
-                    load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                     start_size=120, sub_size=36,
                 )
                 guard.register_text(tb, pad=20)
@@ -561,17 +634,16 @@ def compose_preset_sequence(
                 dx = idx * w + round(w * 0.52) - dev.width // 2
                 dy = round(h * 0.034)
                 guard.place_device(master, dev, (dx, dy), slot_hint=idx, max_seam_bleed_px=90, shadow_alpha=0.45, blur=42)
-                pill_txt = badges_meta.get(page.slug, "3'58\" /km · NEW PB" if idx == 1 else "WEEKLY GOAL · 74%")
-                pbox = _draw_tilted_pill(
-                    master, pill_txt, load_font_fn(locale, 30, bold=True)[0],
-                    (x0, dy + dev.height + round(h * 0.018)), bg_hex="#38BDF8" if idx == 1 else "#BEF264",
-                    fg_hex="#090D16", angle=2.2,
-                )
-                guard.register_text(pbox, pad=14)
+                if page.slug in badges_meta:
+                    pbox = _draw_tilted_pill(
+                        master, badges_meta[page.slug], locale, 30,
+                        (x0, dy + dev.height + round(h * 0.018)), bg_hex="#38BDF8" if idx == 1 else "#BEF264",
+                        fg_hex="#090D16", angle=2.2,
+                    )
+                    guard.register_text(pbox, pad=14)
                 tb = _draw_dual_headline(
-                    draw, x0, round(h * 0.735), title, sub, locale, w - 176,
+                    draw, x0, round(h * KINETIC_LOW_HEADLINE_Y), title, sub, locale, w - 176,
                     ink="#FFFFFF", accent="#38BDF8" if idx == 1 else "#BEF264", muted="#CBD5E1",
-                    load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                     start_size=116, sub_size=36,
                 )
                 guard.register_text(tb, pad=18)
@@ -619,16 +691,15 @@ def compose_preset_sequence(
                 p0 = idxs[0]
                 page0 = config.pages[p0]
                 t0, s0 = config.copy[locale][page0.slug]
-                pbox = _draw_tilted_pill(
-                    master, badges_meta.get(page0.slug, "LIVE TELEMETRY · 99.98%"),
-                    load_font_fn(locale, 26, bold=True)[0], (88, 104),
-                    bg_hex="#0EA5E9", fg_hex="#04101B", angle=0.0,
-                )
-                guard.register_text(pbox, pad=16)
+                if page0.slug in badges_meta:
+                    pbox = _draw_tilted_pill(
+                        master, badges_meta[page0.slug], locale, 26, (88, 104),
+                        bg_hex="#0EA5E9", fg_hex="#04101B", angle=0.0,
+                    )
+                    guard.register_text(pbox, pad=16)
                 tb0 = _draw_dual_headline(
                     draw, 88, 192, t0, s0, locale, w - 176,
                     ink="#F8FAFC", accent="#38BDF8", muted="#94A3B8",
-                    load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                     start_size=122, sub_size=36,
                 )
                 guard.register_text(tb0, pad=20)
@@ -661,7 +732,6 @@ def compose_preset_sequence(
                     tb1 = _draw_dual_headline(
                         draw, w + 88, 132, t1, s1, locale, w - 176,
                         ink="#F8FAFC", accent="#38BDF8", muted="#94A3B8",
-                        load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                         start_size=114, sub_size=36,
                     )
                     guard.register_text(tb1, pad=20)
@@ -684,7 +754,6 @@ def compose_preset_sequence(
                 tb0 = _draw_dual_headline(
                     draw, 88, 132, t0, s0, locale, w - 176,
                     ink="#F8FAFC", accent="#34D399", muted="#94A3B8",
-                    load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                     start_size=116, sub_size=36,
                 )
                 guard.register_text(tb0, pad=20)
@@ -713,7 +782,6 @@ def compose_preset_sequence(
                     tb1 = _draw_dual_headline(
                         draw, w + 88, round(h * 0.365), t1, s1, locale, w - 176,
                         ink="#F8FAFC", accent="#38BDF8", muted="#94A3B8",
-                        load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                         start_size=110, sub_size=35, align="center",
                     )
                     guard.register_text(tb1, pad=18)
@@ -761,16 +829,16 @@ def compose_preset_sequence(
                 page = config.pages[pidx]
                 title, sub = config.copy[locale][page.slug]
                 x0 = slot * w + 88
-                badge_txt = badges_meta.get(page.slug, f"{config.theme.brand_label} · 0{pidx + 1}")
-                pbox = _draw_tilted_pill(
-                    master, badge_txt, load_font_fn(locale, 28, bold=True)[0],
-                    (x0, 102), bg_hex=acc, fg_hex="#FFFFFF", angle=-2.4 if slot == 0 else 2.0,
-                )
-                guard.register_text(pbox, pad=16)
+                badge_txt = badges_meta.get(page.slug) or config.theme.brand_label
+                if badge_txt:
+                    pbox = _draw_tilted_pill(
+                        master, badge_txt, locale, 28,
+                        (x0, 102), bg_hex=acc, fg_hex="#FFFFFF", angle=-2.4 if slot == 0 else 2.0,
+                    )
+                    guard.register_text(pbox, pad=16)
                 tb = _draw_dual_headline(
                     draw, x0, 196, title, sub, locale, w - 176,
                     ink="#1E1B2E", accent=acc, muted="#57516B",
-                    load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                     start_size=118, sub_size=36,
                 )
                 guard.register_text(tb, pad=20)
@@ -842,7 +910,6 @@ def compose_preset_sequence(
             tb0 = _draw_dual_headline(
                 draw, 88, 128, t0, s0, locale, w - 260,
                 ink="#FFFFFF", accent="#A5B4FC", muted="#C7D2FE",
-                load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                 start_size=118, sub_size=35,
             )
             guard.register_text(tb0, pad=20)
@@ -874,7 +941,6 @@ def compose_preset_sequence(
                 tb1 = _draw_dual_headline(
                     draw, w + 88, round(h * 0.725), t1, s1, locale, w - 176,
                     ink="#0F172A", accent="#4F46E5", muted="#475569",
-                    load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                     start_size=116, sub_size=36,
                 )
                 guard.register_text(tb1, pad=18)
@@ -896,7 +962,6 @@ def compose_preset_sequence(
                 tb = _draw_dual_headline(
                     draw, x0, 128, t_i, s_i, locale, w - 176,
                     ink="#FFFFFF", accent="#34D399" if slot == 0 else "#6EE7B7", muted="#CBD5E1",
-                    load_font_fn=load_font_fn, fit_headline_fn=fit_headline_fn, wrap_fn=wrap_fn,
                     start_size=118, sub_size=36,
                 )
                 guard.register_text(tb, pad=20)

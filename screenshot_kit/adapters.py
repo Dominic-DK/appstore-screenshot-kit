@@ -7,6 +7,7 @@ import fnmatch
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import signal
 import subprocess
@@ -170,15 +171,53 @@ def _locate_app_bundle(search_dir: Path, preferred_name: str | None = None) -> P
 
 
 def _hash_app_binaries(app_bundle: Path) -> tuple[str, str | None]:
-    stem = app_bundle.stem
-    exe = app_bundle / stem
+    """Hash the real executable named by CFBundleExecutable, which often differs from the bundle's file name."""
+    plist = app_bundle / "Info.plist"
+    name = app_bundle.stem
+    if plist.is_file():
+        name = plistlib.loads(plist.read_bytes()).get("CFBundleExecutable") or name
+    exe = app_bundle / name
     if not exe.is_file():
-        plist = app_bundle / "Info.plist"
-        if plist.is_file():
-            return sha256_file(plist), None
-        raise FileNotFoundError(f"App executable not found inside {app_bundle}")
-    debug_dylib = app_bundle / f"{stem}.debug.dylib"
+        raise FileNotFoundError(f"App executable {name!r} not found inside {app_bundle}")
+    debug_dylib = app_bundle / f"{name}.debug.dylib"
     return sha256_file(exe), sha256_file(debug_dylib) if debug_dylib.is_file() else None
+
+
+def find_adapter_problems(root: Path, adapter: BuildAdapterConfig) -> list[str]:
+    """List build inputs that are missing, so a run stops before a long build or a silently disabled gate."""
+    problems: list[str] = []
+
+    def need_path(key: str, value: str | None) -> None:
+        if not value:
+            problems.append(f"adapter.{key} is not set (required for kind={adapter.kind!r})")
+        elif not (root / value).exists():
+            problems.append(f"adapter.{key} does not exist: {value}")
+
+    def need_tool(name: str) -> None:
+        if not shutil.which(name):
+            problems.append(f"{name!r} is not on PATH (required for kind={adapter.kind!r})")
+
+    kind = adapter.kind
+    if kind in ("xcode", "react-native"):
+        need_path("workspace" if adapter.workspace else "project", adapter.workspace or adapter.project)
+    elif kind == "xcodegen":
+        need_tool("xcodegen")
+        need_path("xcodegen_spec", adapter.xcodegen_spec or "ios/project.yml")
+    elif kind == "swiftpm":
+        need_path("Package.swift", "Package.swift")
+    elif kind == "flutter":
+        need_tool(adapter.flutter_bin)
+    elif kind == "prebuilt":
+        need_path("prebuilt_app", adapter.prebuilt_app)
+    if kind in ("xcode", "xcodegen", "swiftpm", "react-native"):
+        need_tool("xcodebuild")
+        if not adapter.scheme:
+            problems.append(f"adapter.scheme is not set (required for kind={kind!r})")
+
+    for watched in adapter.watch_paths:
+        if not compute_source_hashes(root, [watched]):
+            problems.append(f"adapter.watch_paths entry matches no files, so source drift would go unnoticed: {watched}")
+    return problems
 
 
 def build_commands_for_adapter(
@@ -215,7 +254,12 @@ def build_commands_for_adapter(
                 "generic/platform=iOS Simulator",
                 "-derivedDataPath",
                 str(derived_data),
-                "CODE_SIGNING_ALLOWED=NO",
+                # Ad-hoc signing needs no account, and unlike CODE_SIGNING_ALLOWED=NO it keeps the App Group
+                # entitlement that `simulator.app_group` depends on.
+                "CODE_SIGN_IDENTITY=-",
+                "CODE_SIGN_STYLE=Manual",
+                "DEVELOPMENT_TEAM=",
+                "PROVISIONING_PROFILE_SPECIFIER=",
             ]
         )
         if kind == "react-native":
@@ -243,6 +287,9 @@ def build_or_verify_app(
 
     if not skip_build:
         check_disk_headroom(derived, adapter.min_free_disk_gb)
+        for watched in adapter.watch_paths:
+            if not compute_source_hashes(root, [watched]):
+                raise FileNotFoundError(f"adapter.watch_paths entry matches no files: {watched}")
         before_hashes = compute_source_hashes(root, adapter.watch_paths)
         cmds = build_commands_for_adapter(root, adapter, derived)
         for idx, cmd in enumerate(cmds):

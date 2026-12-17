@@ -7,14 +7,20 @@ lighting, and 1:1 planar emissive UVs for untouched simulator screenshots.
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 from typing import Any
+
+from .presets import PRESET_DEVICELESS_PAGES, PRESET_RENDER_SPECS, preset_pose
+from .schema import ProjectConfig, sha256_file
+
+DEFAULT_RENDER_DIR = "review/blender-3d-renders"
+
+# Parallel poses for `--design blender-3d`: pages 1-2 lean one way, pages 3-4 the other.
+SPREAD_POSES = [[-4, -14, -9], [-4, -12, -6], [-4, 14, 9], [-4, 12, 6]]
 
 MACOS_BLENDER_FALLBACK = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 
@@ -72,7 +78,16 @@ def make_mat(name, color, metal=0.0, rough=0.3):
 
 metal_mat = make_mat("ChassisMetal", (0.64, 0.66, 0.68), 0.86, 0.24)
 bezel_mat = make_mat("FrontGlassBezel", (0.012, 0.015, 0.019), 0.35, 0.14)
-island_mat = make_mat("DynamicIslandMask", (0.002, 0.002, 0.003), 0.0, 0.22)
+port_mat = make_mat("PortCavity", (0.002, 0.002, 0.003), 0.0, 0.22)
+# The Dynamic Island is unlit black on real hardware. An emissive material ignores the softboxes,
+# which would otherwise turn it grey on light screens.
+island_mat = bpy.data.materials.new("DynamicIslandMask")
+island_mat.use_nodes = True
+island_mat.node_tree.nodes.clear()
+island_em = island_mat.node_tree.nodes.new("ShaderNodeEmission")
+island_em.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+island_out = island_mat.node_tree.nodes.new("ShaderNodeOutputMaterial")
+island_mat.node_tree.links.new(island_em.outputs[0], island_out.inputs["Surface"])
 antenna_mat = make_mat("AntennaInlay", (0.76, 0.77, 0.78), 0.0, 0.42)
 
 def perimeter(w, h, r, steps=20):
@@ -137,7 +152,8 @@ disp_mat.node_tree.links.new(em_node.outputs[0], out_node.inputs["Surface"])
 disp_ob.data.materials.append(disp_mat)
 
 island = build_shell("DynamicIsland", [(0.44, 1.91, 0.55, 0.274), (0.47, 1.91, 0.55, 0.274)], island_mat)
-island.location.y = 6.50
+# Centre sits 32.5 pt below the top edge of a 956 pt screen, inside the status bar safe area (62 pt).
+island.location.y = H / 2 - H * 32.5 / 956
 
 def add_button(name, loc, dims, mat, bevel_w=0.06):
     bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
@@ -159,7 +175,7 @@ add_button("CamCtrl", (3.592, -3.35, 0.0), (0.075, 1.42, 0.36), bezel_mat)
 for ax in (-3.582, 3.582):
     for ay in (-5.25, 5.55):
         add_button("AntSide", (ax, ay, -0.005), (0.014, 0.095, 0.53), antenna_mat, 0.005)
-add_button("USBC", (0.0, -7.48, -0.04), (0.89, 0.018, 0.25), island_mat, 0.06)
+add_button("USBC", (0.0, -7.48, -0.04), (0.89, 0.018, 0.25), port_mat, 0.06)
 
 def add_light(name, loc, power, sx, color=(1.0, 1.0, 1.0), sy=None):
     bpy.ops.object.light_add(type="AREA", location=loc)
@@ -232,6 +248,7 @@ for job in spec["jobs"]:
     bpy.ops.render.render(write_still=True)
 
     records.append({
+        **{k: job[k] for k in ("index", "slug", "locale") if k in job},
         "id": job["id"],
         "finish": finish_key,
         "xyz": angles,
@@ -274,36 +291,138 @@ def render_3d_device_batch(
     resolution: tuple[int, int] = (1200, 1800),
     samples: int = 20,
     blender_bin: str | None = None,
-    timeout: int = 600,
+    timeout: int | None = None,
 ) -> dict[str, Any]:
     """Render a batch of 3D Cycles iPhone 17 Pro poses in a single headless Blender session."""
+    missing = [job["raw_path"] for job in jobs if not Path(job["raw_path"]).is_file()]
+    if missing:
+        raise FileNotFoundError(f"Cannot render 3D devices without raw captures: {missing[:3]}")
     exe = find_blender_executable(blender_bin)
+    # A manifest left by an earlier run must never be mistaken for this run's output.
+    manifest_out.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as td:
-        td_path = Path(td)
-        worker_py = td_path / "blender_rig_worker.py"
-        spec_json = td_path / "render_spec.json"
+        worker_py = Path(td) / "blender_rig_worker.py"
+        spec_json = Path(td) / "render_spec.json"
         worker_py.write_text(BLENDER_WORKER_SCRIPT, encoding="utf-8")
-        spec_json.write_text(
-            json.dumps(
-                {
-                    "resolution": [int(resolution[0]), int(resolution[1])],
-                    "samples": int(samples),
-                    "manifest_out": str(manifest_out.resolve()),
-                    "jobs": jobs,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        spec = {
+            "resolution": [int(resolution[0]), int(resolution[1])],
+            "samples": int(samples),
+            "manifest_out": str(manifest_out.resolve()),
+            "jobs": jobs,
+        }
+        spec_json.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Blender exits 0 after a Python traceback unless --python-exit-code is set.
+        cmd = [str(exe), "--background", "--factory-startup", "--python-exit-code", "1"]
+        cmd += ["--python", str(worker_py), "--", str(spec_json)]
         proc = subprocess.run(
-            [str(exe), "--background", "--factory-startup", "--python", str(worker_py), "--", str(spec_json)],
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            timeout=timeout,
+            timeout=timeout or 120 + 60 * len(jobs),
             check=False,
         )
-        if proc.returncode != 0:
+        if proc.returncode != 0 or not manifest_out.is_file():
             raise RuntimeError(f"Blender 3D render failed (exit {proc.returncode}): {proc.stdout[-1500:]}")
     return json.loads(manifest_out.read_text(encoding="utf-8"))
+
+
+def pose_manifest_path(render_root: Path, locale: str, preset: str | None = None) -> Path:
+    """Where `render-3d` writes, and `compose` looks for, one locale's device renders."""
+    return (render_root / preset if preset else render_root) / locale / "final-poses.json"
+
+
+def load_device_renders(
+    root: Path,
+    config: ProjectConfig,
+    locale: str,
+    render_root: Path,
+    *,
+    raw_root: Path | None = None,
+    preset: str | None = None,
+) -> dict[int, Path]:
+    """Load one locale's `render-3d` output, rejecting renders of screens that have since changed."""
+    manifest = pose_manifest_path(render_root, locale, preset)
+    if not manifest.is_file():
+        return {}
+    raw_root = raw_root or root / config.raw_dir
+    again = f"Run `render-3d {f'--preset {preset} ' if preset else ''}--locales {locale}` again."
+    renders: dict[int, Path] = {}
+    for rec in json.loads(manifest.read_text(encoding="utf-8"))["records"]:
+        idx = int(rec["index"])
+        asset = Path(rec["asset"])
+        asset = asset if asset.is_absolute() else root / asset
+        if idx >= len(config.pages) or rec.get("slug", config.pages[idx].slug) != config.pages[idx].slug:
+            raise ValueError(f"3D renders no longer match the page order for {locale}. {again}")
+        slug = config.pages[idx].slug
+        if rec["raw_sha256"] != sha256_file(raw_root / locale / "raw/iphone" / f"{slug}-raw.png"):
+            raise ValueError(f"3D render of {locale}/{slug} shows an older capture. {again}")
+        if not asset.is_file() or rec["asset_sha256"] != sha256_file(asset):
+            raise ValueError(f"3D render file changed or is missing: {asset}. {again}")
+        renders[idx] = asset
+    return renders
+
+
+def pages_needing_devices(config: ProjectConfig, preset: str | None = None) -> list[int]:
+    """Page indices whose layout shows 3D hardware."""
+    skip = PRESET_DEVICELESS_PAGES.get(preset or "", frozenset())
+    return [i for i in range(len(config.pages)) if i not in skip]
+
+
+def render_project_devices(
+    root: Path,
+    config: ProjectConfig,
+    *,
+    preset: str | None = None,
+    locales: list[str] | None = None,
+    render_root: Path | None = None,
+    finish: str | None = None,
+    samples: int = 20,
+    blender_bin: str | None = None,
+) -> dict[str, Any]:
+    """Render every page's raw iPhone capture onto 3D hardware and write one pose manifest per locale.
+
+    With `preset`, poses and finish come from `PRESET_RENDER_SPECS`; otherwise the renders feed
+    `compose --design blender-3d`.
+    """
+    render_root = render_root or root / DEFAULT_RENDER_DIR
+    spec = PRESET_RENDER_SPECS[preset] if preset else {"finish": "silver-titanium"}
+    _, selected = config.select_scope(["iphone"], locales)
+    jobs: list[dict[str, Any]] = []
+    for locale in selected:
+        for idx in pages_needing_devices(config, preset):
+            page = config.pages[idx]
+            job = {
+                "id": f"{locale}-{idx:02d}-{page.slug}",
+                "locale": locale,
+                "index": idx,
+                "slug": page.slug,
+                "finish": finish or spec["finish"],
+                "xyz": preset_pose(preset, idx) if preset else SPREAD_POSES[idx % len(SPREAD_POSES)],
+                "raw_path": str((root / config.raw_dir / locale / "raw/iphone" / f"{page.slug}-raw.png").resolve()),
+                "out_path": str(
+                    (pose_manifest_path(render_root, locale, preset).parent / f"{idx:02d}-{page.slug}.png").resolve()
+                ),
+            }
+            job.update({k: spec[k] for k in ("rim_color", "rim_energy") if k in spec})
+            jobs.append(job)
+
+    for locale in selected:
+        pose_manifest_path(render_root, locale, preset).unlink(missing_ok=True)
+    batch_manifest = render_root / "_batch.json"
+    records = render_3d_device_batch(jobs, batch_manifest, samples=samples, blender_bin=blender_bin)["records"]
+    batch_manifest.unlink(missing_ok=True)
+
+    resolved_root = root.resolve()
+    for rec in records:
+        for key in ("raw_path", "asset"):
+            path = Path(rec[key])
+            rec[key] = str(path.relative_to(resolved_root)) if path.is_relative_to(resolved_root) else str(path)
+    manifests: list[str] = []
+    for locale in selected:
+        path = pose_manifest_path(render_root, locale, preset)
+        doc = {"locale": locale, "family": "iphone", "preset": preset, "samples": samples}
+        doc["records"] = [r for r in records if r["locale"] == locale]
+        path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        manifests.append(str(path))
+    return {"status": "passed", "preset": preset, "renders": len(records), "manifests": manifests}

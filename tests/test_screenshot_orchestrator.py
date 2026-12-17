@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
+from screenshot_kit.runtime_guard import SimulatorCrashError
 from screenshot_kit.schema import load_project_config
 from screenshot_kit.screenshot_orchestrator import STAGES, ScreenshotOrchestrator
 
@@ -35,17 +37,49 @@ class ScreenshotOrchestratorTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def test_dry_run_executes_all_stages_and_writes_ledger(self) -> None:
-        cfg = load_project_config(self.cfg_path)
-        orch = ScreenshotOrchestrator(self.root, cfg, dry_run=True, max_steps=10, max_retries=1, timeout=120)
-        state = orch.run()
-        self.assertEqual(state.status, "passed")
+    def _ledger(self) -> list[dict]:
+        text = (self.root / "_workspace/screenshot_ledger.jsonl").read_text(encoding="utf-8")
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+    def test_dry_run_never_claims_a_stage_it_did_not_run(self) -> None:
+        (self.root / "Built.app").mkdir()
+        self._set_adapter(prebuilt_app="Built.app")
+        state = ScreenshotOrchestrator(self.root, load_project_config(self.cfg_path), dry_run=True).run()
+        self.assertEqual(state.status, "dry_run")
         self.assertEqual([s.stage for s in state.stages], list(STAGES))
-        ledger = self.root / "_workspace/screenshot_ledger.jsonl"
-        self.assertTrue(ledger.is_file())
-        records = [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines() if ln.strip()]
-        self.assertEqual(len(records), len(STAGES))
-        self.assertTrue(all(r["status"] == "completed" and r["cli_returncode"] == 0 for r in records))
+        gates = {r["stage"]: (r["status"], r["gate_passed"]) for r in self._ledger()}
+        self.assertEqual(gates["preflight"], ("completed", True))
+        self.assertEqual(gates["copy_lock"], ("completed", True))
+        for stage in STAGES[2:]:
+            self.assertEqual(gates[stage], ("skipped", None), stage)
+
+    def test_preflight_stops_on_a_missing_build_input_and_saves_the_failed_state(self) -> None:
+        state = ScreenshotOrchestrator(self.root, load_project_config(self.cfg_path), dry_run=True).run()
+        self.assertEqual(state.status, "failed")
+        self.assertEqual([s.stage for s in state.stages], ["preflight"])
+        self.assertIn("prebuilt_app", state.stages[0].error)
+        saved = json.loads((self.root / "_workspace/orchestrator_state.json").read_text(encoding="utf-8"))
+        self.assertEqual((saved["status"], saved["run_id"]), ("failed", state.run_id))
+
+    def test_simulator_crash_is_never_retried_but_a_flaky_capture_is(self) -> None:
+        (self.root / "Built.app").mkdir()
+        self._set_adapter(prebuilt_app="Built.app")
+        cfg = load_project_config(self.cfg_path)
+        for error, attempts in ((SimulatorCrashError("PosterBoard"), 1), (RuntimeError("boot timed out"), 2)):
+            with mock.patch("screenshot_kit.screenshot_orchestrator.capture_family", side_effect=error) as capture:
+                state = ScreenshotOrchestrator(self.root, cfg, max_retries=1).run()
+            self.assertEqual(state.status, "failed")
+            self.assertEqual(capture.call_count, attempts)
+            self.assertEqual(self._ledger()[-1]["attempts"], attempts)
+
+    def test_unknown_scope_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "fr-FR"):
+            ScreenshotOrchestrator(self.root, load_project_config(self.cfg_path), locales=["fr-FR"])
+
+    def _set_adapter(self, **values: object) -> None:
+        doc = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        doc["adapter"].update(values)
+        self.cfg_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

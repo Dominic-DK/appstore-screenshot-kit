@@ -8,22 +8,36 @@ import json
 from pathlib import Path
 from typing import Any
 
-# Official Apple App Store Connect accepted pixel dimensions (portrait primary).
+# Portrait sizes App Store Connect accepts, checked 2026-12-17 against
+# https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/
 APPLE_ACCEPTED_SIZES: dict[str, set[tuple[int, int]]] = {
     "iphone": {
-        (1320, 2868),  # 6.9-inch (iPhone 16/17 Pro Max)
-        (1290, 2796),  # 6.7/6.9-inch
-        (1260, 2736),  # 6.9-inch alternate
-        (1284, 2778),  # 6.5-inch
-        (1242, 2688),  # 6.5-inch alternate
-        (1179, 2556),  # 6.1-inch
-        (1170, 2532),  # 6.1-inch alternate
+        (1320, 2868),  # Dynamic Island, large (iPhone 16/17/18 Pro Max)
+        (1290, 2796),
+        (1260, 2736),
+        (1284, 2778),  # Face ID, large
+        (1242, 2688),
+        (1206, 2622),  # Dynamic Island, medium (iPhone 16/17/18 Pro)
+        (1179, 2556),
+        (1170, 2532),  # Face ID, medium
+        (1125, 2436),
+        (1080, 2340),
     },
     "ipad": {
-        (2064, 2752),  # 13-inch iPad Pro (M4/M5)
-        (2048, 2732),  # 12.9-inch iPad Pro
+        (2064, 2752),  # 13-inch
+        (2048, 2732),
+        (1668, 2420),  # 11-inch
+        (1668, 2388),
+        (1640, 2360),
+        (1512, 2316),
+        (1488, 2266),
     },
 }
+
+# App Store Connect takes at most this many screenshots per device size and localization.
+APPLE_MAX_SCREENSHOTS = 10
+
+ADAPTER_KINDS = ("xcode", "xcodegen", "swiftpm", "flutter", "react-native", "prebuilt")
 
 
 @dataclass(frozen=True)
@@ -134,11 +148,14 @@ class SimulatorConfig:
     launch_args_route: str = "-screenshotRoute"
     launch_args_locale: str | None = None
     app_group: str | None = None
+    fixture_dir: str | None = None  # holds `<locale>/<slug>.json` or `<slug>.json` responses for the app
     fixture_filename: str = "screenshot-fixture.json"
     receipt_filename: str | None = None
+    ready_timeout_seconds: float = 20.0  # how long to wait for the app receipt to report `ready`
     settle_seconds: float = 3.0
     boot_quiet_seconds: float = 5.0
     override_status_bar: bool = True
+    ipad_full_screen: bool = True  # False keeps iPadOS windowed apps and their resize handle
     status_bar_time: str = "9:41"
 
 
@@ -205,6 +222,19 @@ class ProjectConfig:
     def copy_sha256(self) -> str:
         return sha256_file(self.config_path)
 
+    def select_scope(
+        self, families: list[str] | None = None, locales: list[str] | None = None
+    ) -> tuple[list[str], list[str]]:
+        """Resolve a family/locale filter in config order. A name the config lacks is an error, never an empty run."""
+        unknown = [f for f in families or [] if f not in self.targets]
+        unknown += [loc for loc in locales or [] if loc not in self.release_locales]
+        if unknown:
+            raise ValueError(f"Not declared in the config: {unknown}")
+        return (
+            [f for f in self.targets if not families or f in families],
+            [loc for loc in self.release_locales if not locales or loc in locales],
+        )
+
 
 def _parse_target_size(value: Any) -> tuple[int, int]:
     if isinstance(value, (list, tuple)) and len(value) == 2:
@@ -243,12 +273,19 @@ def load_project_config(config_path: Path) -> ProjectConfig:
     if not isinstance(locales, list) or not locales:
         raise ValueError("Config must declare non-empty 'release_locales'")
     release_locales = [str(loc).strip() for loc in locales if str(loc).strip()]
+    if len(set(release_locales)) != len(release_locales):
+        raise ValueError(f"Duplicate entries in 'release_locales': {release_locales}")
 
     targets = _parse_targets(doc)
 
     raw_pages = doc.get("pages")
     if not isinstance(raw_pages, list) or not raw_pages:
         raise ValueError("Config must declare non-empty 'pages'")
+    if len(raw_pages) > APPLE_MAX_SCREENSHOTS:
+        raise ValueError(
+            f"{len(raw_pages)} pages declared, but App Store Connect accepts at most "
+            f"{APPLE_MAX_SCREENSHOTS} screenshots per device size"
+        )
     pages: list[PageSpec] = []
     seen_slugs: set[str] = set()
     for idx, p in enumerate(raw_pages):
@@ -306,6 +343,9 @@ def load_project_config(config_path: Path) -> ProjectConfig:
         min_free_disk_gb=float(adapter_raw.get("min_free_disk_gb", 15.0)),
     )
 
+    if adapter.kind not in ADAPTER_KINDS:
+        raise ValueError(f"Unsupported adapter.kind {adapter.kind!r}. Valid: {ADAPTER_KINDS}")
+
     sim_raw = doc.get("simulator") or {}
     simulator = SimulatorConfig(
         runtime=str(sim_raw.get("runtime", "auto")),
@@ -314,11 +354,14 @@ def load_project_config(config_path: Path) -> ProjectConfig:
         launch_args_route=str(sim_raw.get("launch_args_route", "-screenshotRoute")),
         launch_args_locale=sim_raw.get("launch_args_locale"),
         app_group=sim_raw.get("app_group"),
+        fixture_dir=sim_raw.get("fixture_dir"),
         fixture_filename=str(sim_raw.get("fixture_filename", "screenshot-fixture.json")),
         receipt_filename=sim_raw.get("receipt_filename"),
+        ready_timeout_seconds=float(sim_raw.get("ready_timeout_seconds", 20.0)),
         settle_seconds=float(sim_raw.get("settle_seconds", 3.0)),
         boot_quiet_seconds=float(sim_raw.get("boot_quiet_seconds", 5.0)),
         override_status_bar=bool(sim_raw.get("override_status_bar", True)),
+        ipad_full_screen=bool(sim_raw.get("ipad_full_screen", True)),
         status_bar_time=str(sim_raw.get("status_bar_time", "9:41")),
     )
 

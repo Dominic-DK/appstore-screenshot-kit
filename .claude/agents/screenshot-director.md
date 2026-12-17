@@ -9,7 +9,7 @@ tools: Read, Edit, Write, Bash
 
 ## 역할과 목표
 
-앱스토어 스크린샷 세트의 단일 정본(`fastlane/screenshot-copy.json` 또는 `appstore-screenshots.json`)을 관리한다.
+앱스토어 스크린샷 세트의 단일 정본(`fastlane/screenshot-copy.json`)을 관리한다.
 페이지 순서, 각 페이지의 라우트와 메시지 의도, `release_locales` 전체의 헤드라인과 서브라인, 그리고 선택형 AI 배경 프롬프트를 일관된 스키마로 확정한다.
 
 ## 입출력 계약 (Schema Contract)
@@ -28,7 +28,7 @@ tools: Read, Edit, Write, Bash
 
 1. **단일 정본 원칙**: 로케일 개수와 페이지 개수를 에이전트 문서나 스크립트에 하드코딩하지 않는다. 반드시 설정 파일의 `release_locales`와 `pages`만 참조한다.
 2. **카피 길이 상한**: 헤드라인은 CJK 14자 이하, 라틴 문자 40자 이하로 작성한다. 합성 시 3줄을 초과하면 폰트를 임의로 축소하지 않고 카피를 줄여 재제출한다.
-3. **표현 가드레일**: 미출시 기능, 확인되지 않은 오프라인 동작, 심사 정책 위반 소지가 있는 과장 표현을 금지한다.
+3. **표현 가드레일**: 미출시 기능, 확인되지 않은 오프라인 동작, 근거 없는 숫자·순위·수상, 심사 정책 위반 소지가 있는 과장 표현을 금지한다. `preset_badges`에 넣는 문구도 같은 기준을 따른다.
 4. **배경 프롬프트 규율**: AI 배경을 쓸 때는 반드시 세로 `2:3` 비율(`1024x1536`) 구도와 텍스트·워터마크·UI 배제 조건(`no text, no watermark, no UI`)을 명시한다. 가로 구도 생성을 금지한다.
 5. **재시도 상한**: QA 피드백 반영은 항목당 최대 2회(`max_retries=2`) 이내에 확정한다.
 
@@ -37,7 +37,7 @@ tools: Read, Edit, Write, Bash
 변경 저장 직후 아래 검증 명령을 실행해 `PASS`(exit 0)를 확인한 뒤에만 다음 단계로 전달한다.
 
 ```bash
-python3 -m screenshot_kit preflight --config fastlane/screenshot-copy.json --no-simctl
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py preflight --no-simctl
 ```
 
 - 모든 `release_locales`와 `pages` 조합에 빈 문자열이 없고 `[headline, subline]` 2원소 배열인지 검증한다.

@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import fcntl
+from functools import partial
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import signal
 import time
 from typing import Any
 
 from .adapters import BuildReceipt, build_or_verify_app, clean_derived_intermediates, run_bounded
-from .runtime_guard import RuntimeMonitor, is_known_system_crash, utc_now
-from .schema import ProjectConfig, resolve_locale_spec, sha256_file, sha256_json
+from .runtime_guard import RuntimeMonitor, SimulatorCrashError, is_known_system_crash, utc_now
+from .schema import PageSpec, ProjectConfig, resolve_locale_spec, sha256_file, sha256_json
 
 PREFERRED_DEVICE_PATTERNS: dict[str, tuple[str, ...]] = {
     "iphone": (
@@ -216,6 +218,50 @@ def finish_capture(
     _write_manifest(manifest, report)
 
 
+def use_full_screen_apps(device: str, *, cwd: Path, runner) -> None:
+    """Turn off iPadOS windowed apps, which draw a resize handle over the corner of every screenshot.
+
+    Written into the new simulator before its first boot: changing it later needs a reboot, and the services that
+    reboot kills leave crash reports behind.
+    """
+    raw = runner(["xcrun", "simctl", "list", "devices", "--json"], cwd=cwd, timeout=30)
+    groups = json.loads(raw[raw.find("{") : raw.rfind("}") + 1])["devices"].values()
+    data = next((Path(d["dataPath"]) for group in groups for d in group if d.get("udid") == device), None)
+    if data is None:
+        raise RuntimeError(f"simctl does not list the simulator it just created: {device}")
+    prefs = data / "Library/Preferences/com.apple.springboard.plist"
+    prefs.parent.mkdir(parents=True, exist_ok=True)
+    current = plistlib.loads(prefs.read_bytes()) if prefs.is_file() else {}
+    current.update(SBChamoisWindowingEnabled=False, SBMedusaMultitaskingEnabled=False)
+    prefs.write_bytes(plistlib.dumps(current))
+
+
+def load_page_fixture(root: Path, config: ProjectConfig, locale: str, page: PageSpec) -> Any:
+    """Read the offline responses for one screen: `<locale>/<slug>.json`, else the shared `<slug>.json`."""
+    base = root / str(config.simulator.fixture_dir)
+    for path in (base / locale / f"{page.slug}.json", base / f"{page.slug}.json"):
+        if path.is_file():
+            return json.loads(path.read_text(encoding="utf-8"))
+    raise FileNotFoundError(f"No fixture for {locale}/{page.slug} in {base}")
+
+
+def wait_for_receipt(path: Path, route: str, timeout: float, *, sleep=time.sleep, clock=time.monotonic) -> dict[str, Any]:
+    """Wait until the app reports that the requested route has finished rendering."""
+    deadline = clock() + timeout
+    last = "no receipt was written"
+    while True:
+        try:
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            if receipt.get("ready") and receipt.get("page") == route:
+                return receipt
+            last = f"ready={receipt.get('ready')} page={receipt.get('page')!r}"
+        except (OSError, ValueError):
+            pass
+        if clock() >= deadline:
+            raise RuntimeError(f"App never reported route {route!r} as ready within {timeout:.0f}s ({last}): {path}")
+        sleep(0.25)
+
+
 def capture_family(
     root: Path,
     config: ProjectConfig,
@@ -231,10 +277,7 @@ def capture_family(
     runner=run_bounded,
 ) -> dict[str, Any]:
     """Build (or verify) app, spin up an owned ephemeral simulator, capture raw PNGs, and tear down."""
-    selected_locales = locales or list(config.release_locales)
-    unknown = set(selected_locales) - set(config.release_locales)
-    if unknown:
-        raise ValueError(f"Unknown locales not in release_locales: {sorted(unknown)}")
+    _, selected_locales = config.select_scope([family], locales)
 
     out_root = output_dir or (root / config.raw_dir)
     out_root.mkdir(parents=True, exist_ok=True)
@@ -313,7 +356,14 @@ def capture_family(
                 and not (observe_known_system_crashes and is_known_system_crash(c))
             ]
             if fatal:
-                raise RuntimeError(f"Simulator runtime crash detected: {fatal[0].get('process')}")
+                names = ", ".join(sorted({str(c.get("process")) for c in fatal}))
+                hint = (
+                    " Every one is a known iOS simulator fault outside the app. To record it and keep capturing, "
+                    "run again with --observe-known-system-crashes."
+                    if all(is_known_system_crash(c) for c in fatal)
+                    else " Look at the report in ~/Library/Logs/DiagnosticReports before running again."
+                )
+                raise SimulatorCrashError(f"Simulator runtime crash detected: {names}.{hint}")
 
         def _handle_sigterm(signum, frame):
             raise KeyboardInterrupt("Screenshot capture interrupted by SIGTERM")
@@ -330,6 +380,9 @@ def capture_family(
             monitor = RuntimeMonitor(device, started)
             report["lifecycle"].append({"event": "created", "at": utc_now()})
 
+            if family == "ipad" and config.simulator.ipad_full_screen:
+                use_full_screen_apps(device, cwd=root, runner=runner)
+                report["lifecycle"].append({"event": "full_screen_apps_set", "at": utc_now()})
             runner(["xcrun", "simctl", "boot", device], cwd=root, timeout=60, check=False)
             runner(["xcrun", "simctl", "bootstatus", device, "-b"], cwd=root, timeout=180)
             report["lifecycle"].append({"event": "booted", "at": utc_now()})
@@ -350,6 +403,8 @@ def capture_family(
                         config.simulator.status_bar_time,
                         "--batteryLevel",
                         "100",
+                        "--batteryState",
+                        "discharging",  # the default draws a green charging bolt
                         "--wifiBars",
                         "3",
                         "--cellularBars",
@@ -363,18 +418,29 @@ def capture_family(
             runner(["xcrun", "simctl", "install", device, receipt.app_bundle_path], cwd=root, timeout=120)
             report["lifecycle"].append({"event": "installed", "at": utc_now()})
 
+            if fixture_builder is None and config.simulator.fixture_dir:
+                fixture_builder = partial(load_page_fixture, root)
+
+            # Fixtures and receipts live in the App Group when there is one, else in the app's own tmp folder,
+            # which is where ScreenshotFixtureTemplate.swift looks in each case.
             container_dir: Path | None = None
-            if config.simulator.app_group:
-                group_out = runner(
-                    ["xcrun", "simctl", "get_app_container", device, config.bundle_id, config.simulator.app_group],
-                    cwd=root,
-                    timeout=30,
+            if fixture_builder or config.simulator.receipt_filename:
+                container = config.simulator.app_group or "data"
+                found = runner(
+                    ["xcrun", "simctl", "get_app_container", device, config.bundle_id, container], cwd=root, timeout=30
                 ).strip()
-                container_dir = Path(group_out)
+                container_dir = Path(found) if config.simulator.app_group else Path(found) / "tmp"
+                container_dir.mkdir(parents=True, exist_ok=True)
 
             for locale in selected_locales:
                 spec = resolve_locale_spec(locale)
                 for page in config.pages:
+                    runner(["xcrun", "simctl", "terminate", device, config.bundle_id], cwd=root, timeout=30, check=False)
+                    receipt_path: Path | None = None
+                    if config.simulator.receipt_filename and container_dir is not None:
+                        # Never let the previous screen's receipt vouch for this one.
+                        receipt_path = container_dir / config.simulator.receipt_filename
+                        receipt_path.unlink(missing_ok=True)
                     fixture_digest = None
                     if fixture_builder and container_dir is not None:
                         payload = fixture_builder(config, locale, page)
@@ -382,12 +448,7 @@ def capture_family(
                         (container_dir / config.simulator.fixture_filename).write_text(
                             json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
                         )
-                        if config.simulator.receipt_filename:
-                            rp = container_dir / config.simulator.receipt_filename
-                            if rp.exists():
-                                rp.unlink()
 
-                    runner(["xcrun", "simctl", "terminate", device, config.bundle_id], cwd=root, timeout=30, check=False)
                     launch_cmd = [
                         "xcrun",
                         "simctl",
@@ -407,6 +468,8 @@ def capture_family(
                         launch_cmd.extend([config.simulator.launch_args_locale, locale])
 
                     runner(launch_cmd, cwd=root, timeout=60)
+                    if receipt_path is not None:
+                        wait_for_receipt(receipt_path, page.route, config.simulator.ready_timeout_seconds)
                     time.sleep(config.simulator.settle_seconds)
                     check_runtime()
 
@@ -414,12 +477,8 @@ def capture_family(
                     raw_path.parent.mkdir(parents=True, exist_ok=True)
                     runner(["xcrun", "simctl", "io", device, "screenshot", str(raw_path)], cwd=root, timeout=60)
 
-                    app_receipt = None
-                    if config.simulator.receipt_filename and container_dir is not None:
-                        rp = container_dir / config.simulator.receipt_filename
-                        if not rp.is_file():
-                            raise RuntimeError(f"Expected app receipt missing for {locale}/{page.slug}: {rp}")
-                        app_receipt = json.loads(rp.read_text(encoding="utf-8"))
+                    # Read again after the screenshot so late network requests are on record too.
+                    app_receipt = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path else None
 
                     entry: dict[str, Any] = {
                         "locale": locale,

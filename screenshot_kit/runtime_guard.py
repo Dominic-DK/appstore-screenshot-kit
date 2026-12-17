@@ -139,12 +139,17 @@ class RuntimeMonitor:
         }
 
 
+class SimulatorCrashError(RuntimeError):
+    """A crash report was written for the owned simulator during capture. Never retried automatically."""
+
+
 @dataclass(frozen=True)
 class KnownCrashSignature:
     process: str
     exception: str
     signal: str
     required_symbols: tuple[str, ...] = ()
+    leading_symbols: tuple[str, ...] = ()
 
     def matches(self, crash: dict[str, Any]) -> bool:
         if crash.get("process") != self.process:
@@ -153,10 +158,14 @@ class KnownCrashSignature:
             return False
         if capture_timestamp(crash.get("capture_time")) is None:
             return False
-        symbols = set(crash.get("symbols") or [])
+        symbols = list(crash.get("symbols") or [])
+        if tuple(symbols[: len(self.leading_symbols)]) != self.leading_symbols:
+            return False
         return all(sym in symbols for sym in self.required_symbols)
 
 
+# iOS 27 simulators drop these system services on their own, before the app under test runs.
+# Each entry names exact symbols, so a new fault in the same process still stops the capture.
 DEFAULT_KNOWN_SYSTEM_SIGNATURES: tuple[KnownCrashSignature, ...] = (
     KnownCrashSignature(
         process="SettingsSearchReindexService",
@@ -180,7 +189,20 @@ DEFAULT_KNOWN_SYSTEM_SIGNATURES: tuple[KnownCrashSignature, ...] = (
         process="PosterBoard",
         exception="EXC_BREAKPOINT",
         signal="SIGTRAP",
-        required_symbols=(),
+        required_symbols=(
+            "+[NSURL(PosterFoundation) pf_posterPathInstanceURLForVersionsURL:version:].cold.1",
+            "-[PBFPosterModelStoreCoordinator _accessQueue_configureFileSystemForNewContents:atPath:error:]",
+        ),
+    ),
+    KnownCrashSignature(
+        process="UsageTrackingAgent",
+        exception="EXC_BREAKPOINT",
+        signal="SIGTRAP",
+        leading_symbols=(
+            "_assertionFailure(_:_:file:line:flags:)",
+            "_dispatch_client_callout",
+            "_dispatch_once_callout",
+        ),
     ),
 )
 
@@ -190,3 +212,30 @@ def is_known_system_crash(
     signatures: tuple[KnownCrashSignature, ...] = DEFAULT_KNOWN_SYSTEM_SIGNATURES,
 ) -> bool:
     return any(sig.matches(crash) for sig in signatures)
+
+
+def capture_evidence(manifest: dict[str, Any]) -> str:
+    """Classify a raw capture manifest: `clean`, `known_system_faults`, or `unusable`.
+
+    `known_system_faults` needs the explicit opt-in, a finished capture, and exact signatures for every crash.
+    """
+    blocking = [c for c in manifest.get("runtime_crashes", []) if c.get("invalidates_capture", True)]
+    if (
+        manifest.get("status") == "passed"
+        and manifest.get("runtime_status") == "no_capture_crash_observed_during_checks"
+        and not blocking
+    ):
+        return "clean"
+    if (
+        blocking
+        and manifest.get("known_system_probe") is True
+        and manifest.get("capture_finished") is True
+        and not manifest.get("capture_error")
+        and not manifest.get("cleanup_errors")
+        and not manifest.get("manifest_errors")
+        and not manifest.get("runtime_pending_reports")
+        and not manifest.get("runtime_scan_errors")
+        and all(is_known_system_crash(c) for c in blocking)
+    ):
+        return "known_system_faults"
+    return "unusable"

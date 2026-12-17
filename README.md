@@ -1,160 +1,231 @@
 # appstore-screenshot-kit
 
-> 어떤 iOS 앱이든 **일회용 격리 시뮬레이터 + Blender Cycles 3D 티타늄 목업 + 5가지 다이나믹 멀티카드 스프레드 프리셋 + 12단계 SHA-256 봉인 게이트**로 재현 가능한 앱스토어 스크린샷 팩을 생성하는 범용 결정론 하네스 키트입니다.
+iOS 앱을 시뮬레이터에서 직접 실행해 캡처하고, 카피와 3D 기기 목업을 얹어 App Store Connect 규격의 스크린샷을 만드는 명령줄 도구입니다. 모든 이미지가 어느 빌드의 어느 화면에서 나왔는지 SHA-256으로 기록하며, 사람이 확인한 뒤 파일이 바뀌면 출시 검증을 통과하지 못합니다.
 
-![5 Dynamic 3D Spread Presets](docs/examples/hero-5-concepts.png)
+*Captures your iOS app in a throwaway simulator, composes localized App Store screenshots with Blender-rendered iPhones, and blocks release when any pixel changes after review. Docs are in Korean; commands and config keys are in English.*
 
-Xcode, XcodeGen, SwiftPM, Flutter, React Native, Prebuilt `.app` 번들을 단일 설정 파일(`fastlane/screenshot-copy.json`)로 지원합니다.
-실제 출시 중인 iOS 앱 두 곳(`Askew`, `Readlate`)의 스크린샷 파이프라인을 `agent-doctor`로 진단해 비결정론 결함을 제거하고, Pinterest 및 Apple Design Award 수상작(`Structured`, `Flighty`, `Gentler Streak`, `Opal`) 레퍼런스 연구([docs/REFERENCES.md](docs/REFERENCES.md))를 바탕으로 2장 경계 횡단 3D 스프레드·상하 S커브·돌출 Bento 위젯 엔진까지 범용 패키지로 통합했습니다.
+![내장 프리셋 5종](docs/examples/hero-5-concepts.png)
 
----
+## 이런 문제를 막습니다
 
-## 5가지 다이나믹 컨셉 예시 (실제 Blender 3D + 내장 `--preset`)
-
-아래 예시는 가상 인앱 화면 20종을 합성한 뒤 `screenshot_kit/blender_rig.py`로 **실제 Blender Cycles 3D 티타늄 iPhone 하드웨어**를 렌더링하고 `python3 examples/generate_showcase.py`로 100% 결정론 코드 생성한 결과물입니다.
-
-### 01. 3D Diptych Spread (`--preset 3d-diptych`)
-2장씩 `2W x H` 마스터로 묶어 3D 실버 티타늄 기기와 확대 콜아웃이 카드 경계를 자연스럽게 넘나드는 2+2 에디토리얼 스프레드입니다.
-![3D Diptych Showcase](docs/examples/concept-01-3d-diptych.png)
-
-### 02. Kinetic S-Curve Panorama (`--preset kinetic-scurve`)
-4장 전체를 가로지르는 스피드 트랙 위에 상단·하단 헤드라인과 3D 블랙 티타늄 기기가 S커브로 교차하며, 4번 카드는 상·하단 듀얼 분할 히어로로 마무리합니다.
-![Kinetic S-Curve Showcase](docs/examples/concept-02-kinetic-scurve.png)
-
-### 03. Cinema Flight-Deck (`--preset cinema-flightdeck`)
-시안 림라이트 3D 블랙 티타늄 기기가 1-2번 경계를 가로지르고, 3번 돌출 Bento 스택과 4번 상·하단 듀얼 하드웨어 분할(Live Activity)로 이어지는 다크 스튜디오 구성입니다.
-![Cinema Flight-Deck Showcase](docs/examples/concept-03-cinema-flightdeck.png)
-
-### 04. Bento Pop-Out & Stickers (`--preset bento-popout`)
-고채도 컬러 블록 2+2 페어, 기울어진 스티커 배지, 베젤 밖으로 튀어나와 카드 경계를 잇는 플로팅 Bento 위젯 구성입니다.
-![Bento Pop-Out Showcase](docs/examples/concept-04-bento-popout.png)
-
-### 05. Fintech Dual-Phone Duet (`--preset fintech-duet`)
-1-2번 카드 경계에 두 대의 3D 기기가 앞뒤로 겹치는 듀엣 구도와 상단·하단 대각선 카피 밸런스, 떠 있는 메탈 카드 콜아웃 구성입니다.
-![Fintech Duet Showcase](docs/examples/concept-05-fintech-duet.png)
-
-```bash
-# 1) 헤드리스 Blender Cycles로 내 앱 실제 스크린샷을 3D 티타늄 기기에 자동 렌더
-appstore-screenshot-kit render-3d --config fastlane/screenshot-copy.json --locale ko --finish silver-titanium
-
-# 2) 다이나믹 멀티카드 스프레드 프리셋 적용 (3d-diptych | kinetic-scurve | cinema-flightdeck | bento-popout | fintech-duet)
-appstore-screenshot-kit compose --config fastlane/screenshot-copy.json --device-family iphone --preset 3d-diptych
-
-# 3) 위 5가지 쇼케이스 예시 이미지 직접 재생성
-python3 examples/generate_showcase.py
-```
-
----
-
-## 왜 만들었는가 (비결정론 스크린샷 파이프라인의 4가지 함정)
-
-1. **오래된 시뮬레이터와 하드코딩된 런타임**: 기존 부팅 시뮬레이터를 재사용하면 해상도·언어·캐시가 섞이고, `iOS-27-0`처럼 런타임을 코드에 고정하면 구버전 런타임 삭제 직후 캡처가 중단됩니다.
-2. **미구현 화면의 조용한 통과**: 앱에 특정 라우트가 빠져 있어도 홈 화면이 여러 번 중복 캡처된 채 단순 해상도 검사만 통과하는 사고가 발생합니다.
-3. **에이전트와 스킬 문서의 지시 충돌**: 한쪽은 가로 배경 생성, 다른 쪽은 세로 배경 생성을 지시하거나, 로케일·페이지 수가 문서마다 달라지는 드리프트가 쌓입니다.
-4. **재합성 뒤 옛 승인 재사용**: 카피나 레이아웃을 바꾼 뒤에도 이전 시각 검수 통과 상태가 그대로 남아 결함 있는 이미지가 업로드 폴더로 넘어갑니다.
-
----
-
-## 핵심 아키텍처
-
-```text
-fastlane/screenshot-copy.json (단일 정본: 로케일 · 페이지 · 카피 · 어댑터 · 규격)
-   │
-   ├─ 1단계 preflight   : 스키마 검사 · 디스크 여유 공간(15GB) · 최신 iOS SimRuntime 동적 탐색
-   ├─ 2단계 capture     : fcntl 호스트 잠금 → 일회용 시뮬레이터 생성 → 원본 PNG + SHA-256 영수증 → 자동 삭제
-   ├─ 3단계 backgrounds : 세로 2:3 AI 배경 커버 크롭 · 상단 텍스트 영역 밝기 보정(188 이상) · 그라데이션 폴백
-   ├─ 4단계 compose     : Classic 프레임 / Editorial 타이포그래피 / Blender 3D P2 스프레드 (앱 UI 무손실)
-   ├─ 5단계 sheets      : 업로드 폴더 바깥에 로케일별 컨택트 시트 + 오프라인 HTML 갤러리 생성
-   └─ 6단계 validate    : 12단계 Fail-Closed 검증 + SHA-256 시각 승인 봉인(--release)
-```
-
----
-
-## 지원 빌드 어댑터 (6종)
-
-| `adapter.kind` | 대상 프로젝트 | 동작 방식 |
-| --- | --- | --- |
-| `xcode` | `.xcodeproj` / `.xcworkspace` | `xcodebuild build -destination 'generic/platform=iOS Simulator'` |
-| `xcodegen` | `project.yml` | `xcodegen generate` 실행 후 `xcodebuild` |
-| `swiftpm` | `Package.swift` iOS 스킴 | SwiftPM 스킴 시뮬레이터 빌드 |
-| `flutter` | Flutter iOS 앱 | `flutter build ios --simulator --debug --no-codesign` |
-| `react-native` | React Native iOS 워크스페이스 | `xcodebuild` + `FORCE_BUNDLING=1` |
-| `prebuilt` | Tuist · Bazel · Expo · CI 산출물 | 기존 `.app` 번들 바이너리·소스 해시 검증 후 바로 캡처 |
-
----
+- **화면이 빠졌는데 통과하는 일**: 앱에 없는 화면을 요청하면 홈 화면이 여러 번 찍히기 쉽습니다. 같은 언어 안에서 원본이 겹치면 실패합니다.
+- **오래된 빌드로 만든 이미지**: 캡처 뒤 소스가 바뀌거나 캡처 뒤 3D 렌더를 다시 하지 않으면 합성 또는 검증에서 멈춥니다.
+- **읽을 수 없는 글자**: 아랍어·히브리어·힌디어·태국어를 포함해 카피의 모든 글자를 그릴 수 있는 글꼴만 씁니다. 그런 글꼴이 없으면 빈 네모를 찍지 않고 중단합니다.
+- **보지 않고 한 승인**: 언어와 기기별 검토 시트를 모두 지정해야 승인할 수 있습니다. 시트를 만든 뒤 카드가 바뀌었으면 거부합니다.
 
 ## 빠른 시작
 
-Python 3.10 이상과 `Pillow`만 있으면 동작합니다(3D 스프레드 모드에서만 선택적으로 Blender 사용).
+macOS, Xcode, Python 3.10 이상, Pillow가 필요합니다. 3D 기기를 쓰려면 Blender도 설치합니다. 키트 자체는 설치하지 않아도 되며, 내 앱 폴더에서 `kit.py`를 실행합니다.
 
 ```bash
-git clone https://github.com/Dominic-DK/appstore-screenshot-kit.git
-cd appstore-screenshot-kit
-pip install -e .
+git clone https://github.com/Dominic-DK/appstore-screenshot-kit.git $HOME/appstore-screenshot-kit
+python3 -m pip install Pillow   # Homebrew Python이면 brew install pillow
+KIT=$HOME/appstore-screenshot-kit/kit.py
 
-# 1단계: 새 앱용 설정 파일 생성
-appstore-screenshot-kit init --app-name "MyApp" --bundle-id "com.example.myapp" --adapter xcode
-
-# 2단계: 스키마 · 디스크 여유 · 설치된 iOS 시뮬레이터 런타임 점검
-appstore-screenshot-kit preflight --config fastlane/screenshot-copy.json
-
-# 3단계: iPhone → iPad 순차 원본 캡처 (자동 시뮬레이터 생성·삭제)
-appstore-screenshot-kit capture --config fastlane/screenshot-copy.json --device-family iphone
-appstore-screenshot-kit capture --config fastlane/screenshot-copy.json --device-family ipad --skip-build
-
-# 4단계: 배경 후처리 및 카드 합성 (classic | editorial | blender-3d)
-appstore-screenshot-kit backgrounds --config fastlane/screenshot-copy.json
-appstore-screenshot-kit compose --config fastlane/screenshot-copy.json --device-family iphone --design classic
-appstore-screenshot-kit compose --config fastlane/screenshot-copy.json --device-family ipad --design classic
-
-# 5단계: 컨택트 시트 생성 및 12단계 검증
-appstore-screenshot-kit sheets --config fastlane/screenshot-copy.json
-appstore-screenshot-kit validate --config fastlane/screenshot-copy.json
-
-# 6단계: 컨택트 시트를 육안으로 확인한 뒤 SHA-256 시각 승인 봉인
-appstore-screenshot-kit approve --config fastlane/screenshot-copy.json \
-  --reviewer "owner" \
-  --sheets "docs/harness/appstore-screenshots/contact-sheets/ko-iphone.jpg"
-appstore-screenshot-kit validate --config fastlane/screenshot-copy.json --release
+cd $HOME/MyApp
+python3 $KIT init --app-name "MyApp" --bundle-id "com.example.myapp" --adapter xcode
 ```
 
-전체 단계를 경계 상한과 JSONL 실행 원장으로 한 번에 점검하려면 통합 오케스트레이터를 실행합니다.
+`fastlane/screenshot-copy.json`이 생깁니다. 언어, 화면, 카피, 빌드 정보를 이 파일 하나에 적습니다. 이어서 [앱 쪽 준비](#앱-쪽-준비)를 마치고 실행합니다.
 
 ```bash
-appstore-screenshot-kit orchestrate --config fastlane/screenshot-copy.json --design classic --dry-run
+# 설정, 디스크 여유, 빌드 파일, 시뮬레이터를 점검합니다
+python3 $KIT preflight
+
+# 빌드, iPhone·iPad 캡처, 3D 렌더, 합성, 검토 시트, 검증을 차례로 실행합니다
+python3 $KIT orchestrate --preset 3d-diptych
 ```
 
----
-
-## 12단계 결정론 검증 게이트 (`validate` / `validate --release`)
-
-1. 로케일·기기 패밀리·페이지 커버리지 정확 일치 및 업로드 폴더 잉여 PNG 차단
-2. Apple App Store Connect 공식 규격 픽셀 크기 및 엄격 `RGB` 모드(알파 채널 금지) 확인
-3. 단색·빈 화면 엔트로피 차단
-4. 동일 로케일 내 페이지별 원본 PNG SHA-256 중복 차단(미구현 라우트 홈 화면 반복 캡처 방지)
-5. `screenshot-copy.json` SHA-256 및 카드별 `[headline, subline]` 일치 확인
-6. 원시 캡처 매니페스트 → 원본 PNG → 합성 매니페스트 → 최종 카드 SHA-256 출처 체인 검증
-7. 캡처 이후 앱 소스·바이너리 SHA-256 변경(드리프트) 차단
-8. 앱 영수증(`screenshot-receipt.json`) 활성화 시 번들 언어, 라우트, 오프라인 픽스처 요청 검증
-9. 일회용 시뮬레이터 삭제 완료 증명(`cleanup.deleted_owned_device`) 확인
-10. 카피와 디바이스 프레임 겹침(최소 여백 24px), 캔버스 잘림, 앱 UI 픽셀 무손실(`ui_pixels_repainted: false`) 확인
-11. `blender-3d` 모드일 때 `2W x H` 마스터 슬라이스 픽셀 동일성 및 UV 쿼드 수학적 정합성 검증
-12. `--release` 모드에서 `_visual-qa.json`의 `release_ready` 상태, 런타임 크래시 무결성, 모든 매니페스트·최종 PNG SHA-256 봉인 일치 검증
-
----
-
-## 에이전트 하네스 및 AI 도구 연동
-
-- `SKILL.md`: Claude Code, Antigravity(Gemini), Codex에 스킬로 바로 연결해 사용할 수 있습니다.
-- `.claude/agents/`: 역할과 입출력 JSON 계약, 검증 명령이 분리된 4개 선언형 에이전트(`screenshot-director`, `screenshot-engineer`, `screenshot-compositor`, `screenshot-qa`)를 포함합니다.
-- `templates/swift/ScreenshotFixtureTemplate.swift`: SwiftUI/UIKit 앱에 바로 복사해 쓰는 `#if DEBUG && targetEnvironment(simulator)` 오프라인 `URLProtocol` 차단 및 영수증 기록 템플릿을 제공합니다.
-
----
-
-## 테스트
-
-시뮬레이터가 없는 CI 환경에서도 전체 단위 테스트가 동작합니다.
+결과를 눈으로 확인한 다음 승인합니다.
 
 ```bash
-python3 -m unittest discover -s tests -v
+open docs/harness/appstore-screenshots/contact-sheets/index.html
+python3 $KIT approve --reviewer "이름" --sheets docs/harness/appstore-screenshots/contact-sheets/*.jpg
+python3 $KIT validate --release
 ```
+
+| 결과물 | 위치 |
+| --- | --- |
+| 업로드할 카드 | `fastlane/screenshots-combined/<언어>/<기기>-<화면>.png` |
+| 손대지 않은 원본 캡처 | `fastlane/screenshots/<언어>/raw/<기기>/` |
+| 검토 시트와 HTML 갤러리 | `docs/harness/appstore-screenshots/contact-sheets/` |
+| 검증 결과와 승인 기록 | `fastlane/screenshots-combined/_validation.json`, `_visual-qa.json` |
+
+`.derivedData/`, `_workspace/`, `review/`는 중간 산출물이므로 앱 레포의 `.gitignore`에 넣습니다.
+
+App Store Connect 업로드는 하지 않습니다. 승인한 폴더를 Fastlane이나 웹에서 직접 올립니다.
+
+## 앱 쪽 준비
+
+키트는 앱을 실행할 때 `-screenshotMode -screenshotRoute <route> -screenshotLocale <언어>`를 넘깁니다. 앱은 이 값을 읽어 해당 화면을 바로 열어야 합니다.
+
+SwiftUI와 UIKit 앱은 [ScreenshotFixtureTemplate.swift](templates/swift/ScreenshotFixtureTemplate.swift)를 복사해 시작할 수 있습니다. 시뮬레이터의 Debug 빌드에서만 컴파일되며 다음 세 가지를 맡습니다.
+
+1. 실행 인자에서 화면과 언어를 읽습니다.
+2. `URLSession.shared` 요청을 가로채 준비한 JSON으로 응답하고, 나머지 요청은 막습니다. 별도 `URLSessionConfiguration`을 쓰는 앱은 `protocolClasses`에 `ScreenshotKitOfflineProtocol`을 추가합니다.
+3. 화면이 준비되면 영수증을 남깁니다. 키트는 영수증을 확인한 뒤 촬영합니다.
+
+```swift
+@main struct MyApp: App {
+    init() {
+        #if DEBUG && targetEnvironment(simulator)
+        ScreenshotKitFixture.bootstrap()
+        #endif
+    }
+}
+// 데이터를 불러온 화면에서: ScreenshotKitFixture.markReady()
+```
+
+2번과 3번을 쓰려면 설정의 `simulator`에 두 값을 추가합니다.
+
+```json
+"simulator": {
+  "fixture_dir": "fastlane/screenshot-fixtures",
+  "receipt_filename": "screenshot-receipt.json"
+}
+```
+
+응답 파일은 `<fixture_dir>/<언어>/<화면>.json`에서 먼저 찾고, 없으면 `<fixture_dir>/<화면>.json`을 씁니다. 형식은 `{"responses": {"/v1/items": {...}}}`입니다. 앱 그룹 컨테이너를 쓰는 앱은 `simulator.app_group`과 `bootstrap(appGroupIdentifier:)`에 같은 값을 적습니다. 앱 그룹은 Xcode로 빌드하는 방식에서만 확인했습니다.
+
+## 디자인 고르기
+
+### 여러 장이 이어지는 프리셋 (`--preset`, iPhone 전용)
+
+2장에서 10장까지 쓸 수 있습니다. 예시에 나온 앱 화면은 [generate_showcase.py](examples/generate_showcase.py)가 만든 가상 화면이며, 기기는 Blender Cycles로 렌더한 것입니다.
+
+| 프리셋 | 구성 |
+| --- | --- |
+| `3d-diptych` | 밝은 2장과 어두운 2장. 은색 티타늄 기기가 카드 경계에 걸칩니다 |
+| `kinetic-scurve` | 제목과 검은색 티타늄 기기가 위아래로 번갈아 놓입니다 |
+| `cinema-flightdeck` | 어두운 배경에 청록색 조명. 첫 장은 기기 없이 앱 화면만 크게 보여 줍니다 |
+| `bento-popout` | 선명한 색 블록과 확대한 앱 화면 조각 |
+| `fintech-duet` | 대각선으로 나눈 배경에 기기 두 대가 나란히 놓입니다 |
+
+<details>
+<summary>프리셋별 예시 이미지</summary>
+
+![3d-diptych](docs/examples/concept-01-3d-diptych.png)
+![kinetic-scurve](docs/examples/concept-02-kinetic-scurve.png)
+![cinema-flightdeck](docs/examples/concept-03-cinema-flightdeck.png)
+![bento-popout](docs/examples/concept-04-bento-popout.png)
+![fintech-duet](docs/examples/concept-05-fintech-duet.png)
+
+</details>
+
+프리셋에는 두 가지를 더할 수 있습니다. 설정 파일의 최상위에 적습니다.
+
+```json
+"preset_badges": {"ko": {"01-home": "새 위젯 3종"}},
+"preset_callouts": {"01-home": [76, 448, 1244, 860]}
+```
+
+- `preset_badges`: 기울어진 배지에 넣을 문구입니다. `kinetic-scurve`, `bento-popout`, `cinema-flightdeck` 첫 장에서 씁니다. 적지 않으면 배지를 그리지 않으며, `bento-popout`만 `theme.brand_label`을 대신 넣습니다.
+- `preset_callouts`: 원본 캡처에서 확대할 영역입니다. 왼쪽, 위, 오른쪽, 아래 픽셀 순서로 적습니다. `3d-diptych`, `bento-popout`, `fintech-duet`에서 씁니다.
+
+두 값 모두 언어별로 나눠 적거나 모든 언어에 공통으로 적을 수 있습니다.
+
+### 한 장씩 완결되는 디자인 (`--design`)
+
+| 디자인 | 구성 | 기기 |
+| --- | --- | --- |
+| `classic` | 카피 아래에 기기 프레임. 배경 이미지를 넣을 수 있습니다 | iPhone, iPad |
+| `editorial` | 큰 글자 중심의 여백이 많은 구성 | iPhone, iPad |
+| `blender-3d` | 2장씩 이어지는 3D 구성. 화면 수가 짝수여야 합니다 | iPhone |
+
+`orchestrate --preset`을 쓰면 iPad 카드는 `--design`에 지정한 디자인으로 만듭니다(기본값 `classic`). Blender가 없으면 `--flat-devices`로 평면 기기를 쓸 수 있으며, 이 사실은 검증 결과에 경고로 남습니다.
+
+## 단계별로 실행하기
+
+카피만 고쳤을 때처럼 일부만 다시 만들 때 씁니다.
+
+```bash
+python3 $KIT capture --device-family iphone
+python3 $KIT capture --device-family ipad --skip-build
+python3 $KIT backgrounds                       # classic에서 배경 이미지를 쓸 때만
+python3 $KIT render-3d --preset 3d-diptych     # 캡처가 바뀌었을 때만
+python3 $KIT compose --device-family iphone --preset 3d-diptych
+python3 $KIT compose --device-family ipad --design classic
+python3 $KIT sheets
+python3 $KIT validate
+```
+
+`orchestrate --skip-capture --preset 3d-diptych`도 같은 일을 하며, 이미 맞는 3D 렌더는 다시 만들지 않습니다. 디자인은 저장되지 않으므로 실행할 때마다 적습니다. `--dry-run`은 설정과 빌드 준비만 점검하고 나머지 단계를 `skipped`로 기록합니다.
+
+## 지원하는 프로젝트
+
+| `adapter.kind` | 대상 | 방식 |
+| --- | --- | --- |
+| `xcode` | `.xcodeproj`, `.xcworkspace` | `xcodebuild` |
+| `xcodegen` | `project.yml` | `xcodegen generate` 후 `xcodebuild` |
+| `swiftpm` | `Package.swift`의 iOS 스킴 | `xcodebuild` |
+| `flutter` | Flutter 앱 | `flutter build ios --simulator` |
+| `react-native` | React Native 워크스페이스 | `xcodebuild`와 `FORCE_BUNDLING=1` |
+| `prebuilt` | Tuist, Bazel, Expo, CI에서 만든 `.app` | 빌드 없이 바로 캡처 |
+
+`xcodegen`은 실제 앱 빌드부터 출시 검증까지 이 저장소에서 확인했습니다. 나머지는 빌드 명령 구성만 단위 테스트로 확인합니다. Xcode로 빌드하는 네 가지 방식은 개발자 계정이 필요 없는 임시 서명을 씁니다.
+
+`watch_paths`에 소스 폴더를 적으면 캡처 뒤 소스가 바뀌었는지 검사합니다. 파일이 없는 경로를 적으면 `preflight`가 실패합니다.
+
+## 검증 항목
+
+`validate`는 항목마다 `passed`, `failed`, `not_checked`와 이유를 알려 줍니다. 확인할 자료가 없던 항목은 통과로 표시하지 않습니다.
+
+| | 항목 | 확인하는 내용 |
+| --- | --- | --- |
+| 1 | `coverage` | 모든 언어·기기·화면이 있고, 업로드 폴더에 다른 이미지가 없는지 |
+| 2 | `apple_spec` | App Store Connect 허용 크기와 알파 채널 없는 RGB인지 |
+| 3 | `blank_card` | 단색 이미지가 아닌지 |
+| 4 | `duplicate_screen` | 같은 언어에서 서로 다른 화면이 찍혔는지 |
+| 5 | `copy_match` | 카드의 카피가 설정 파일과 같은지 |
+| 6 | `provenance` | 캡처, 원본, 합성, 최종 카드의 해시가 이어지는지 |
+| 7 | `source_drift` | 캡처 뒤 앱 소스가 바뀌지 않았는지 |
+| 8 | `app_receipt` | 앱이 알린 언어·화면이 맞고 외부 요청이 없었는지 |
+| 9 | `simulator_cleanup` | 만든 시뮬레이터를 지웠는지 |
+| 10 | `layout` | 카피와 기기가 겹치거나 잘리지 않았는지, 앱 화면을 덧칠하지 않았는지 |
+| 11 | `spread_slice` | `blender-3d` 카드가 이어 만든 원본을 그대로 자른 것인지 |
+| 12 | `release_seal` | 승인한 뒤 바뀐 파일이 없고, 캡처 중 앱이 충돌하지 않았는지 |
+
+9번과 12번은 `--release`에서 확인합니다.
+
+## 시뮬레이터와 충돌 기록
+
+캡처할 때마다 시뮬레이터를 새로 만들고 끝나면 그 시뮬레이터만 지웁니다. 원래 있던 시뮬레이터는 사용하지 않습니다.
+
+캡처 중 충돌 기록이 생기면 바로 멈추고 다시 시도하지 않습니다. iOS 27 시뮬레이터에서는 앱과 관계없이 `AppIntentsLiveEntityService` 같은 시스템 서비스가 충돌하는 일이 있습니다. 오류 메시지가 알려진 시스템 문제라고 안내하면 다음 옵션으로 계속할 수 있습니다.
+
+```bash
+python3 $KIT orchestrate --preset 3d-diptych --observe-known-system-crashes
+```
+
+프로세스와 충돌 위치가 알려진 기록과 정확히 같을 때만 넘어가고, 해당 사실을 검증 결과에 경고로 남깁니다. 앱이 충돌하면 이 옵션을 써도 멈춥니다.
+
+## AI 코딩 도구에서 쓰기
+
+[SKILL.md](SKILL.md)가 있는 폴더를 도구의 스킬 폴더에 연결합니다. 스킬과 에이전트 문서의 명령은 첫 번째 경로를 사용하므로, 어떤 도구를 쓰든 이 링크는 만들어야 합니다.
+
+```bash
+mkdir -p $HOME/.agents/skills $HOME/.claude/skills
+ln -s $HOME/appstore-screenshot-kit $HOME/.agents/skills/appstore-screenshot-kit
+ln -s $HOME/appstore-screenshot-kit $HOME/.claude/skills/appstore-screenshot-kit   # Claude Code를 쓸 때
+```
+
+`.claude/agents/`에는 카피, 캡처, 합성, 검수를 나눠 맡는 에이전트 4개가 있습니다. 검수 에이전트에는 파일 편집 도구를 주지 않았습니다.
+
+## 알아 둘 점
+
+- 글꼴은 macOS 시스템 글꼴을 사용합니다. macOS 버전이 다르면 줄바꿈과 픽셀이 달라질 수 있습니다.
+- 카피에 이모지는 쓸 수 없습니다.
+- 내장 3D 기기는 iPhone 한 종류입니다. iPad 3D는 직접 만든 `.blend` 파일과 [pose_bank_runner.py](templates/blender/pose_bank_runner.py)가 필요합니다.
+- iPhone Duo 크기는 아직 지원하지 않습니다.
+- 자동 검증은 카피의 자연스러움이나 화면의 매력을 판단하지 않습니다. 검토 시트를 직접 보는 단계가 필요한 이유입니다.
+
+## 개발
+
+시뮬레이터와 Blender 없이 macOS에서 실행됩니다. 이 README와 스킬 문서에 적힌 명령이 실제 옵션과 맞는지도 테스트합니다.
+
+```bash
+python3 -m unittest discover -s tests
+python3 examples/generate_showcase.py   # 예시 이미지 다시 만들기, Blender 필요
+```
+
+구조는 [DESIGN.md](DESIGN.md), 프리셋의 바탕이 된 레이아웃 조사는 [docs/REFERENCES.md](docs/REFERENCES.md), 변경 내역은 [CHANGELOG.md](CHANGELOG.md)에 있습니다. MIT 라이선스입니다.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate 5 Pinterest/ADA-grade dynamic 4-card App Store screenshot showcases with real Blender 3D hardware.
+"""Generate the preset example images in docs/examples with Blender-rendered hardware.
 
 - Synthesizes 20 rich native 1320x2868 mock iOS UIs (4 screens x 5 fictional apps, zero private data).
-- Renders all 20 poses in ONE headless Blender Cycles (Metal GPU) batch using `screenshot_kit.blender_rig`.
+- Renders every pose in ONE headless Blender Cycles batch using `screenshot_kit.blender_rig`.
 - Composes 5 genuinely distinct multi-card spreads (`3d-diptych`, `kinetic-scurve`, `cinema-flightdeck`,
   `bento-popout`, `fintech-duet`) into `docs/examples/`.
 """
@@ -21,7 +21,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from screenshot_kit.blender_rig import render_3d_device_batch
-from screenshot_kit.compositor import compose_family, load_locale_font
+from screenshot_kit.compositor import compose_family
+from screenshot_kit.fonts import load_locale_font
+from screenshot_kit.presets import PRESET_DEVICELESS_PAGES, PRESET_RENDER_SPECS, preset_pose
 from screenshot_kit.schema import load_project_config
 
 OUT_DIR = ROOT / "docs/examples"
@@ -513,11 +515,8 @@ CONCEPTS = [
         "file": "concept-01-3d-diptych.png",
         "preset": "3d-diptych",
         "app_name": "FolioNote",
-        "subtitle": "2+2 Cross-Seam Blender 3D Silver Titanium Spread  ·  Askew P2 & Structured 영감",
+        "subtitle": "밝은 2장과 어두운 2장, 카드 경계에 걸친 은색 티타늄 기기",
         "maker": make_folionote_screens,
-        "finish": "silver-titanium",
-        "rim_color": [1.0, 0.94, 0.88],
-        "angles": [[0, -12, -8], [0, -12, -8], [0, 12, 8], [0, 12, 8]],
         "pages": [
             {"slug": "01-reader", "route": "reader"},
             {"slug": "02-archive", "route": "archive"},
@@ -538,11 +537,8 @@ CONCEPTS = [
         "file": "concept-02-kinetic-scurve.png",
         "preset": "kinetic-scurve",
         "app_name": "VeloTrack",
-        "subtitle": "4-Card Continuous Speed Track + Top/Bottom S-Curve Flip  ·  Blender Black Titanium",
+        "subtitle": "위아래로 번갈아 놓인 제목과 검은색 티타늄 기기",
         "maker": make_velotrack_screens,
-        "finish": "black-titanium",
-        "rim_color": [0.72, 0.96, 0.35],
-        "angles": [[-4, -11, -6], [4, 11, 6], [-4, -11, -6], [4, 11, 6]],
         "pages": [
             {"slug": "01-route", "route": "route"},
             {"slug": "02-splits", "route": "splits"},
@@ -566,11 +562,8 @@ CONCEPTS = [
         "file": "concept-03-cinema-flightdeck.png",
         "preset": "cinema-flightdeck",
         "app_name": "PulseMetrics",
-        "subtitle": "Dark Cinema Flight-Deck Spread + Dual Top/Bottom Split  ·  Flighty & Opal 영감",
+        "subtitle": "어두운 배경과 청록색 조명, 첫 장은 앱 화면만 크게",
         "maker": make_pulsemetrics_screens,
-        "finish": "black-titanium",
-        "rim_color": [0.35, 0.84, 1.0],
-        "angles": [[0, 0, 0], [-5, 14, 7], [-4, -10, -5], [0, 0, 0]],
         "pages": [
             {"slug": "01-telemetry", "route": "telemetry"},
             {"slug": "02-traces", "route": "traces"},
@@ -591,11 +584,8 @@ CONCEPTS = [
         "file": "concept-04-bento-popout.png",
         "preset": "bento-popout",
         "app_name": "Dayloop",
-        "subtitle": "Color-Blocked 2+2 Spread + Tilted Sticker Pills + Seam-Bridging Bento Pop-Outs",
+        "subtitle": "색 블록 2장씩, 문구 배지와 확대한 앱 화면 조각",
         "maker": make_dayloop_screens,
-        "finish": "silver-titanium",
-        "rim_color": [1.0, 0.88, 0.85],
-        "angles": [[-3, -10, -6], [-3, -10, -6], [-3, 10, 6], [-3, 10, 6]],
         "pages": [
             {"slug": "01-routine", "route": "routine"},
             {"slug": "02-streak", "route": "streak"},
@@ -616,18 +606,15 @@ CONCEPTS = [
         },
         "preset_callouts": {
             "01-routine": [76, 376, 1244, 596],
-            "04-insights": [76, 310, 1244, 600],
+            "04-insights": [76, 310, 1244, 650],
         },
     },
     {
         "file": "concept-05-fintech-duet.png",
         "preset": "fintech-duet",
         "app_name": "FlowPay",
-        "subtitle": "Compact Full-Body Counter-Balanced 3D Duet + Sleek Dark Pair  ·  Pinterest #07 영감",
+        "subtitle": "대각선으로 나눈 배경에 나란히 놓인 기기 두 대",
         "maker": make_flowpay_screens,
-        "finish": "silver-titanium",
-        "rim_color": [0.80, 0.85, 1.0],
-        "angles": [[-4, -12, -7], [-4, -12, -7], [-3, -9, -5], [-3, -9, -5]],
         "pages": [
             {"slug": "01-balance", "route": "balance"},
             {"slug": "02-cashflow", "route": "cashflow"},
@@ -706,24 +693,27 @@ def main() -> int:
             cfg_path = proj / "fastlane/screenshot-copy.json"
             cfg_path.write_text(json.dumps(cfg_doc, ensure_ascii=False, indent=2), encoding="utf-8")
 
+            render_spec = PRESET_RENDER_SPECS[spec["preset"]]
             render_map: dict[int, Path] = {}
             for p_idx, rp in enumerate(raw_paths):
+                if p_idx in PRESET_DEVICELESS_PAGES.get(spec["preset"], ()):
+                    continue
                 out_r = tmp_root / "blender_renders" / f"c{c_idx}_{p_idx}.png"
                 render_map[p_idx] = out_r
                 blender_jobs.append(
                     {
                         "id": f"c{c_idx}_{p_idx}",
-                        "finish": spec["finish"],
-                        "rim_color": spec["rim_color"],
-                        "rim_energy": 2100 if spec["finish"] == "black-titanium" else 1600,
-                        "xyz": spec["angles"][p_idx],
+                        "finish": render_spec["finish"],
+                        "rim_color": render_spec["rim_color"],
+                        "rim_energy": render_spec["rim_energy"],
+                        "xyz": preset_pose(spec["preset"], p_idx),
                         "raw_path": str(rp.resolve()),
                         "out_path": str(out_r.resolve()),
                     }
                 )
             proj_meta.append((spec, proj, cfg_path, render_map))
 
-        # 2) Render ALL 20 real Cycles 3D Titanium iPhone hardware poses in ONE Blender invocation!
+        # 2) Render every Cycles 3D Titanium iPhone pose in one Blender invocation
         print(f"Rendering {len(blender_jobs)} real Blender Cycles 3D hardware poses...", flush=True)
         render_3d_device_batch(
             blender_jobs,
@@ -747,7 +737,7 @@ def main() -> int:
             strip_path = OUT_DIR / spec["file"]
             build_4card_storefront_strip(
                 card_paths,
-                f"Concept 0{idx} · {spec['app_name']}  (--preset {spec['preset']})",
+                f"--preset {spec['preset']}",
                 spec["subtitle"],
                 strip_path,
             )
@@ -756,7 +746,7 @@ def main() -> int:
             print(f"GENERATED {strip_path.relative_to(ROOT)}", flush=True)
 
     # 4) Build Hero Overview showing the 2-card cross-seam hero pair from all 5 concepts!
-    # 5 pairs laid out in a sleek 5-column-by-2-card or 2+3 grid (2 columns of 2-card spreads x 3 rows? Better: 5 mini 2-card diptychs side-by-side in 1920px wide banner? Even cleaner: 2 rows (3 diptychs top, 2 diptychs bottom centered)!)
+    # Two rows: three pairs on top, two centered below.
     cw = 280
     ch = round(2868 * cw / 1320)
     sgap = 10
@@ -768,8 +758,8 @@ def main() -> int:
     hh = 160 + ch * 2 + row_gap + 96
     hero = Image.new("RGB", (hw, hh), "#0F1115")
     hd = ImageDraw.Draw(hero)
-    hd.text((pad, 34), "appstore-screenshot-kit  ·  Real Blender 3D + 5 Dynamic Spread Presets", font=fnt(42, True), fill="#F8FAFC")
-    hd.text((pad, 92), "Pinterest · Apple Design Award 레퍼런스 기반 2장 경계 횡단 스프레드 · 상하 S커브 · 돌출 위젯 · Cycles 3D 티타늄 목업", font=fnt(24), fill="#94A3B8")
+    hd.text((pad, 34), "appstore-screenshot-kit  ·  내장 프리셋 5종", font=fnt(42, True), fill="#F8FAFC")
+    hd.text((pad, 92), "프리셋마다 앞의 두 장입니다. 앱 화면과 문구는 예시용 가상 데이터이며 기기는 Blender로 렌더했습니다.", font=fnt(24), fill="#94A3B8")
 
     # Top row: 3 pairs; Bottom row: 2 pairs centered
     for i, (label, im0, im1) in enumerate(hero_pairs):

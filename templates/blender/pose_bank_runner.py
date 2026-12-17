@@ -1,8 +1,12 @@
-"""Optional Blender headless pose-bank renderer template for `design=blender-3d`.
+"""Bring your own device model to `compose --design blender-3d`.
+
+`render-3d` already builds an iPhone, so use this only for another device, such as an iPad, that you have as a
+.blend file with a rig object, a screen material holding one image texture, and an active camera.
 
 Usage:
   blender --background device.blend --python templates/blender/pose_bank_runner.py -- \\
-    --config fastlane/screenshot-copy.json --locale ko --family iphone --out review/blender-poses/ko
+    --config fastlane/screenshot-copy.json --locale ko --family ipad --out review/blender-poses/ko
+  python3 kit.py compose --device-family ipad --design blender-3d --render-dir review/blender-poses
 
 Exports `final-poses.json` containing deterministic SHA-256 hashes of raw screens, rendered PNGs,
 camera focal length, Euler XYZ pose angles, and projected 2D screen UV corner coordinates (`quad`).

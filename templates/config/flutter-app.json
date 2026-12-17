@@ -22,6 +22,7 @@
     },
     "launch_args_mode": "-screenshotMode",
     "launch_args_route": "-screenshotRoute",
+    "launch_args_locale": "-screenshotLocale",
     "settle_seconds": 3.5
   },
   "theme": {

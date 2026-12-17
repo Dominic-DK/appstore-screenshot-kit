@@ -7,94 +7,13 @@ import math
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from .backgrounds import DEFAULT_GRADIENT, make_vertical_gradient
-from .presets import PRESET_NAMES, compose_preset_sequence
+from .backgrounds import make_vertical_gradient
+from .blender_rig import DEFAULT_RENDER_DIR, load_device_renders, pages_needing_devices, pose_manifest_path
+from .fonts import draw_line, fit_headline, load_locale_font, wrap_text
+from .presets import compose_preset_sequence
 from .schema import CalloutSpec, PageSpec, ProjectConfig, resolve_locale_spec, sha256_file
-
-
-def load_locale_font(locale: str, size: int, *, bold: bool = False, editorial: bool = False) -> tuple[ImageFont.FreeTypeFont, dict[str, Any]]:
-    """Load a locale-appropriate font with explicit TTC face / variation handling and provenance."""
-    candidates: list[tuple[str, int, str | None]] = []
-    if locale == "ko":
-        candidates.append(("/System/Library/Fonts/AppleSDGothicNeo.ttc", 6 if bold else 0, None))
-    elif locale == "ja":
-        if editorial:
-            path = "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc" if bold else "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"
-            candidates.append((path, 0, None))
-        candidates.append(("/System/Library/Fonts/Hiragino Sans GB.ttc", 2 if bold else 0, None))
-    elif locale in ("zh-Hans", "zh-Hant"):
-        candidates.append(("/System/Library/Fonts/Hiragino Sans GB.ttc", 2 if bold else 0, None))
-        candidates.append(("/System/Library/Fonts/PingFang.ttc", 2 if bold else 0, None))
-
-    if editorial:
-        candidates.append(("/System/Library/Fonts/Avenir Next.ttc", 0 if bold else 7, None))
-    variation = "Bold" if bold else None
-    candidates.append(("/System/Library/Fonts/SFNSRounded.ttf", 0, variation))
-    candidates.append(("/System/Library/Fonts/SFNS.ttf", 0, variation))
-    candidates.append(("/System/Library/Fonts/Supplemental/Arial Bold.ttf" if bold else "/System/Library/Fonts/Supplemental/Arial.ttf", 0, None))
-    candidates.append(("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0, None))
-
-    for path_str, index, var_name in candidates:
-        p = Path(path_str)
-        if not p.is_file():
-            continue
-        try:
-            f = ImageFont.truetype(path_str, size=size, index=index)
-            if var_name:
-                try:
-                    f.set_variation_by_name(var_name)
-                except (OSError, ValueError, AttributeError):
-                    pass
-            return f, {"path": path_str, "index": index, "name": list(f.getname())}
-        except OSError:
-            continue
-
-    fallback = ImageFont.load_default(size=size)
-    return fallback, {"path": "PIL.default", "index": 0, "name": ["default", "Regular"]}
-
-
-def wrap_text(draw: ImageDraw.ImageDraw, text: str, fnt: ImageFont.ImageFont, max_width: int, locale: str) -> list[str]:
-    """Wrap headline or subtitle cleanly respecting CJK character-wrap and explicit newlines."""
-    spec = resolve_locale_spec(locale)
-    lines: list[str] = []
-    for paragraph in text.split("\n"):
-        charwise = spec.char_wrap
-        units = list(paragraph) if charwise else paragraph.split(" ")
-        sep = "" if charwise else " "
-        cur = ""
-        for unit in units:
-            cand = f"{cur}{sep}{unit}" if cur else unit
-            if draw.textlength(cand, font=fnt) > max_width and cur:
-                lines.append(cur)
-                cur = unit
-            else:
-                cur = cand
-        if cur:
-            lines.append(cur)
-    return lines
-
-
-def _fit_headline(
-    draw: ImageDraw.ImageDraw,
-    title: str,
-    locale: str,
-    max_width: int,
-    *,
-    start_size: int,
-    min_size: int,
-    max_lines: int = 3,
-    editorial: bool = False,
-) -> tuple[ImageFont.FreeTypeFont, dict[str, Any], int, list[str]]:
-    size = start_size
-    while size >= min_size:
-        fnt, meta = load_locale_font(locale, size, bold=True, editorial=editorial)
-        lines = wrap_text(draw, title, fnt, max_width, locale)
-        if len(lines) <= max_lines and all(draw.textlength(t, font=fnt) <= max_width for t in lines):
-            return fnt, meta, size, lines
-        size -= 2
-    raise ValueError(f"Headline overflow for {locale}: {title!r} (exceeds {max_lines} lines at min_size={min_size})")
 
 
 def _load_background(
@@ -144,32 +63,36 @@ def compose_classic_card(
     muted = config.theme.dark_muted_hex if page.dark else config.theme.muted_hex
     accent = config.theme.accent_hex
 
-    brand_fnt, _ = load_locale_font(locale, 48 if ipad else 40, bold=True)
+    rtl = resolve_locale_spec(locale).rtl
     if config.theme.brand_label:
-        draw.rounded_rectangle((margin, 95, margin + 15, 138), radius=7, fill=accent)
-        draw.text((margin + 33, 89), config.theme.brand_label, font=brand_fnt, fill=ink)
+        brand_fnt, _ = load_locale_font(locale, 48 if ipad else 40, bold=True, text=config.theme.brand_label)
+        mark_x = w - margin - 15 if rtl else margin
+        draw.rounded_rectangle((mark_x, 95, mark_x + 15, 138), radius=7, fill=accent)
+        brand_x = margin if rtl else margin + 33
+        draw_line(draw, brand_x, 89, w - margin * 2 - 33, config.theme.brand_label, font=brand_fnt, fill=ink, locale=locale)
     if config.theme.show_counter:
-        cnt_fnt, _ = load_locale_font(locale, 29 if ipad else 25, bold=False)
-        draw.text((w - margin - 135, 99), f"{index + 1:02} / {len(config.pages):02}", font=cnt_fnt, fill=muted)
+        cnt_fnt, _ = load_locale_font("en-US", 29 if ipad else 25, bold=False)
+        cnt_x = margin if rtl else w - margin - 135
+        draw.text((cnt_x, 99), f"{index + 1:02} / {len(config.pages):02}", font=cnt_fnt, fill=muted)
 
     title, sub = config.copy[locale][page.slug]
     max_w = w - margin * 2
-    title_fnt, font_meta, title_size, title_lines = _fit_headline(
+    title_fnt, font_meta, title_size, title_lines = fit_headline(
         draw, title, locale, max_w, start_size=122 if ipad else 98, min_size=64, max_lines=3
     )
 
     y = 202 if ipad else 192
     for line in title_lines:
-        draw.text((margin, y), line, font=title_fnt, fill=ink)
+        draw_line(draw, margin, y, max_w, line, font=title_fnt, fill=ink, locale=locale)
         y += int(title_size * 1.24)
     y += 28
 
-    sub_fnt, _ = load_locale_font(locale, 44 if ipad else 38, bold=False)
+    sub_fnt, _ = load_locale_font(locale, 44 if ipad else 38, bold=False, text=sub)
     sub_lines = wrap_text(draw, sub, sub_fnt, max_w, locale)
     if len(sub_lines) > 3:
         raise ValueError(f"Subtitle overflow for {locale}/{page.slug}: {len(sub_lines)} lines")
     for line in sub_lines:
-        draw.text((margin, y), line, font=sub_fnt, fill=muted)
+        draw_line(draw, margin, y, max_w, line, font=sub_fnt, fill=muted, locale=locale)
         y += 56 if ipad else 49
     text_bottom = y
 
@@ -260,16 +183,20 @@ def compose_editorial_card(
     canvas = Image.new("RGBA", (w, h), bg_hex)
     draw = ImageDraw.Draw(canvas)
 
-    brand_fnt, _ = load_locale_font(locale, 43 if ipad else 35, bold=True, editorial=True)
     if config.theme.brand_label:
-        draw.text((margin, 75), config.theme.brand_label, font=brand_fnt, fill=ink if dark else config.theme.accent_hex)
+        brand_fnt, _ = load_locale_font(
+            locale, 43 if ipad else 35, bold=True, editorial=True, text=config.theme.brand_label
+        )
+        brand_fill = ink if dark else config.theme.accent_hex
+        draw_line(draw, margin, 75, w - 2 * margin, config.theme.brand_label, font=brand_fnt, fill=brand_fill, locale=locale)
     if config.theme.show_counter:
-        cnt_fnt, _ = load_locale_font(locale, 26, bold=False, editorial=True)
-        draw.text((w - margin - 150, 82), f"{index + 1:02} — {len(config.pages):02}", font=cnt_fnt, fill=muted)
+        cnt_fnt, _ = load_locale_font("en-US", 26, bold=False, editorial=True)
+        cnt_x = margin if resolve_locale_spec(locale).rtl else w - margin - 150
+        draw.text((cnt_x, 82), f"{index + 1:02} — {len(config.pages):02}", font=cnt_fnt, fill=muted)
 
     title, sub = config.copy[locale][page.slug]
     max_w = w - 2 * margin
-    title_fnt, font_meta, title_size, title_lines = _fit_headline(
+    title_fnt, font_meta, title_size, title_lines = fit_headline(
         draw,
         title,
         locale,
@@ -282,17 +209,19 @@ def compose_editorial_card(
 
     y = 180
     for line_idx, line in enumerate(title_lines):
-        line_fnt, _ = load_locale_font(locale, title_size, bold=(line_idx > 0 or dark), editorial=True)
-        draw.text((margin, y), line, font=line_fnt, fill=ink)
+        line_fnt, _ = load_locale_font(
+            locale, title_size, bold=(line_idx > 0 or dark), editorial=True, text=title
+        )
+        draw_line(draw, margin, y, max_w, line, font=line_fnt, fill=ink, locale=locale)
         y += round(title_size * 1.18)
     y += 28
 
-    sub_fnt, _ = load_locale_font(locale, 43 if ipad else 35, bold=False, editorial=True)
+    sub_fnt, _ = load_locale_font(locale, 43 if ipad else 35, bold=False, editorial=True, text=sub)
     sub_lines = wrap_text(draw, sub, sub_fnt, max_w, locale)
     if len(sub_lines) > 3:
-        raise ValueError(f"Editorial subtitle overflow for {locale}/{page.slug}")
+        raise ValueError(f"Subtitle overflow for {locale}/{page.slug}: {len(sub_lines)} lines")
     for line in sub_lines:
-        draw.text((margin, y), line, font=sub_fnt, fill=muted)
+        draw_line(draw, margin, y, max_w, line, font=sub_fnt, fill=muted, locale=locale)
         y += 56 if ipad else 46
     text_bottom = y
 
@@ -370,6 +299,8 @@ def compose_blender_3d_spread(
     """Compose a 2-card opposing 3D spread master (2W x H) and slice pixel-exact W x H upload cards."""
     w, h = config.targets[family]
     pose_doc = json.loads(pose_manifest_path.read_text(encoding="utf-8"))
+    if pose_doc.get("family", family) != family:
+        raise ValueError(f"{pose_manifest_path} holds {pose_doc['family']} hardware, not {family}")
     page_indices = [pair_index * 2, pair_index * 2 + 1]
     dark = pair_index % 2 == 1
 
@@ -386,18 +317,20 @@ def compose_blender_3d_spread(
         title, sub = config.copy[locale][page.slug]
         x0 = slot * w + margin
         max_w = w - 2 * margin
-        title_fnt, font_meta, title_size, title_lines = _fit_headline(
+        title_fnt, font_meta, title_size, title_lines = fit_headline(
             draw, title, locale, max_w, start_size=138 if family == "ipad" else 112, min_size=70, editorial=True
         )
         y = 140
         for line in title_lines:
-            draw.text((x0, y), line, font=title_fnt, fill=ink)
+            draw_line(draw, x0, y, max_w, line, font=title_fnt, fill=ink, locale=locale)
             y += round(title_size * 1.18)
         y += 22
-        sub_fnt, _ = load_locale_font(locale, 42 if family == "ipad" else 34, bold=False, editorial=True)
+        sub_fnt, _ = load_locale_font(locale, 42 if family == "ipad" else 34, bold=False, editorial=True, text=sub)
         sub_lines = wrap_text(draw, sub, sub_fnt, max_w, locale)
+        if len(sub_lines) > 3:
+            raise ValueError(f"Subtitle overflow for {locale}/{page.slug}: {len(sub_lines)} lines")
         for line in sub_lines:
-            draw.text((x0, y), line, font=sub_fnt, fill=muted)
+            draw_line(draw, x0, y, max_w, line, font=sub_fnt, fill=muted, locale=locale)
             y += 52 if family == "ipad" else 44
         copy_layout.append(
             {
@@ -425,6 +358,11 @@ def compose_blender_3d_spread(
         asset_path = asset_path if asset_path.is_absolute() else (root / asset_path)
         if sha256_file(asset_path) != rec["asset_sha256"]:
             raise ValueError(f"3D device render SHA-256 mismatch: {asset_path}")
+        raw_path = Path(rec["raw_path"])
+        raw_path = raw_path if raw_path.is_absolute() else (root / raw_path)
+        if sha256_file(raw_path) != rec["raw_sha256"]:
+            slug = config.pages[page_idx].slug
+            raise ValueError(f"3D render of {locale}/{slug} shows an older capture. Run `render-3d` again.")
         device = Image.open(asset_path).convert("RGBA")
         alpha_box = device.getchannel("A").getbbox()
         if alpha_box is None:
@@ -607,16 +545,22 @@ def compose_family(
     design: str = "classic",
     preset: str | None = None,
     device_renders_by_locale: dict[str, dict[int, Path]] | None = None,
+    allow_flat_devices: bool = True,
     locales: list[str] | None = None,
     raw_dir: Path | None = None,
     output_dir: Path | None = None,
     backgrounds_dir: Path | None = None,
     pose_manifest_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Compose all release locales for one device family and invalidate stale visual QA seals."""
-    selected_locales = locales or list(config.release_locales)
+    """Compose all release locales for one device family and invalidate stale visual QA seals.
+
+    `pose_manifest_dir` is the `render-3d` output directory. Every preset card records whether its device is a
+    real Blender render or the flat Pillow stand-in; pass `allow_flat_devices=False` to reject the stand-in.
+    """
+    _, selected_locales = config.select_scope([family], locales)
     raw_root = raw_dir or (root / config.raw_dir)
     out_root = output_dir or (root / config.combined_dir)
+    render_root = pose_manifest_dir or (root / DEFAULT_RENDER_DIR)
     bg_root = backgrounds_dir or (root / config.backgrounds_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 
@@ -637,16 +581,18 @@ def compose_family(
         raw_proof = {(c["locale"], c["slug"]): c["sha256"] for c in raw_doc.get("captures", [])}
 
     cards: list[dict[str, Any]] = []
+    if design == "blender-3d" and preset:
+        raise ValueError("Choose either --design blender-3d or --preset, not both")
     if design == "blender-3d":
         if len(config.pages) % 2 != 0:
             raise ValueError("blender-3d spread design requires an even number of pages")
-        if pose_manifest_dir is None:
-            raise ValueError("pose_manifest_dir is required for design='blender-3d'")
         review_root = root / config.review_dir / f"blender-3d-{family}"
         for locale in selected_locales:
-            pose_file = pose_manifest_dir / locale / "final-poses.json"
+            pose_file = pose_manifest_path(render_root, locale)
             if not pose_file.is_file():
-                pose_file = pose_manifest_dir / "final-poses.json"
+                pose_file = render_root / "final-poses.json"
+            if not pose_file.is_file():
+                raise FileNotFoundError(f"No 3D renders for {locale} in {render_root}. Run `render-3d` first.")
             for pair_idx in range(len(config.pages) // 2):
                 _, pair_cards = compose_blender_3d_spread(
                     pose_file,
@@ -671,22 +617,29 @@ def compose_family(
                 if raw_proof and sha256_file(rp) != raw_proof.get((locale, page.slug)):
                     raise ValueError(f"Raw capture SHA-256 provenance mismatch: {rp}")
                 raw_paths.append(rp)
-            renders_map = (device_renders_by_locale or {}).get(locale)
-            cards.extend(
-                compose_preset_sequence(
-                    preset,
-                    raw_paths,
-                    locale,
-                    family,
-                    config,
-                    out_root,
-                    root=root,
-                    load_font_fn=load_locale_font,
-                    fit_headline_fn=_fit_headline,
-                    wrap_fn=wrap_text,
-                    device_renders=renders_map,
+            if device_renders_by_locale is not None:
+                renders = device_renders_by_locale.get(locale) or {}
+            else:
+                renders = load_device_renders(root, config, locale, render_root, raw_root=raw_root, preset=preset)
+            with_device = pages_needing_devices(config, preset)
+            flat = [config.pages[i].slug for i in with_device if i not in renders]
+            if flat and not allow_flat_devices:
+                raise FileNotFoundError(
+                    f"No 3D renders for {locale} pages {flat}. Run `render-3d --preset {preset}` first, "
+                    "or pass --flat-devices to accept the flat 2D stand-in."
                 )
+            preset_cards = compose_preset_sequence(
+                preset, raw_paths, locale, family, config, out_root, root=root, device_renders=renders
             )
+            for idx, card in enumerate(preset_cards):
+                if idx not in with_device:
+                    card["device_engine"] = "none"
+                elif idx in renders:
+                    card["device_engine"] = "blender-cycles"
+                    card["device_render_sha256"] = sha256_file(renders[idx])
+                else:
+                    card["device_engine"] = "pillow-flat"
+            cards.extend(preset_cards)
         schema_ver = 2
     else:
         for locale in selected_locales:
@@ -712,7 +665,7 @@ def compose_family(
         "schema_version": schema_ver,
         "app": config.app_name,
         "device_family": family,
-        "design": design,
+        "design": f"preset-{preset}" if preset else design,
         "target_size": list(config.targets[family]),
         "copy_sha256": config.copy_sha256(),
         "raw_manifest_sha256": raw_manifest_sha,

@@ -30,16 +30,18 @@ Xcode, XcodeGen, SwiftPM, Flutter, React Native, Prebuilt `.app` 등 어떤 iOS 
 4. **미구현 라우트 조용한 폴백 금지**: 같은 로케일 안에서 페이지별 원본 PNG의 SHA-256이 중복되면 즉시 `FAIL` 처리한다.
 5. **디스크 여유 공간 확인**: 빌드 전 최소 여유 용량(기본 15GB)을 확인하고, 필요 시 `--clean-intermediates`로 중간 산출물을 정리한다.
 6. **프로덕션 빌드 오염 금지**: 앱 내부 스크린샷 픽스처 코드는 반드시 `#if DEBUG && targetEnvironment(simulator)`로 감싸 심사 바이너리에 포함되지 않게 한다.
+7. **준비 전 촬영 금지**: 앱이 네트워크나 애니메이션을 쓰면 `simulator.receipt_filename`을 설정해 앱이 준비됐다고 알린 뒤 촬영한다. `settle_seconds`만 늘려 해결하지 않는다.
 
 ## 결정론 검증 절차 (Verification)
 
 캡처 전후로 아래 명령을 실행해 종료 코드 `0`(`PASS`)과 `cleanup.deleted_owned_device` 기록을 확인한다.
 
 ```bash
-python3 -m screenshot_kit preflight --config fastlane/screenshot-copy.json
-python3 -m screenshot_kit capture --config fastlane/screenshot-copy.json --device-family iphone
-python3 -m screenshot_kit capture --config fastlane/screenshot-copy.json --device-family ipad --skip-build
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py preflight
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py capture --device-family iphone
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py capture --device-family ipad --skip-build
 ```
 
 - `runtime_status`가 `no_capture_crash_observed_during_checks`이고 `status == "passed"`여야 통과다.
+- 충돌이 감지되면 자동으로 다시 시도하지 않는다. 오류가 `known iOS simulator fault`라고 안내할 때만 프로세스 이름을 보고하고 `--observe-known-system-crashes`로 다시 실행한다. 앱 프로세스가 충돌했으면 원인부터 찾는다.
 - 소스 해시 드리프트나 미삭제 시뮬레이터가 보고되면 재시도 상한(`max_retries=1`) 내에서 원인을 수정한다.

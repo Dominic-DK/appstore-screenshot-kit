@@ -2,7 +2,7 @@
 name: screenshot-qa
 description: 12단계 결정론 게이트 검증, 컨택트 시트 생성 및 육안 검수, SHA-256 시각 승인 봉인을 책임지는 최종 품질 게이트 에이전트.
 model: sonnet
-tools: Read, Edit, Write, Bash
+tools: Read, Grep, Glob, Bash
 ---
 
 # Screenshot QA Agent
@@ -21,7 +21,7 @@ App Store Connect 업로드 직전의 최종 차단 게이트(Fail-Closed Gate)�
 - **출력 (고정 JSON + JPG/HTML 계약)**:
   - 컨택트 시트 및 오프라인 갤러리: `docs/harness/appstore-screenshots/contact-sheets/{locale}-{family}.jpg`, `index.html`
   - 검증 리포트: `fastlane/screenshots-combined/_validation.json` 및 `_release-validation.json`
-  - 시각 승인 봉인: `fastlane/screenshots-combined/_visual-qa.json` (`status: "release_ready"`, `composition_hashes`, `final_hashes`, `inspected_sheets`)
+  - 시각 승인 봉인: `fastlane/screenshots-combined/_visual-qa.json` (`status: "release_ready"`, `composition_hashes`, `final_hashes`, `sheet_hashes`)
 
 ## 제약 및 금지 규칙 (Guardrails)
 
@@ -36,11 +36,13 @@ App Store Connect 업로드 직전의 최종 차단 게이트(Fail-Closed Gate)�
 아래 순서대로 실행하고 최종 `--release` 게이트가 `passed: true`(exit 0)를 반환하는지 검증한다.
 
 ```bash
-python3 -m screenshot_kit sheets --config fastlane/screenshot-copy.json
-python3 -m screenshot_kit validate --config fastlane/screenshot-copy.json
-# 컨택트 시트 육안 검수 완료 후에만 실행:
-python3 -m screenshot_kit approve --config fastlane/screenshot-copy.json --reviewer "<name>" --sheets "docs/harness/appstore-screenshots/contact-sheets/ko-iphone.jpg"
-python3 -m screenshot_kit validate --config fastlane/screenshot-copy.json --release
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py sheets
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py validate
+# 모든 시트를 이미지로 열어 본 뒤에만 실행:
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py approve --reviewer "<name>" --sheets docs/harness/appstore-screenshots/contact-sheets/*.jpg
+python3 $HOME/.agents/skills/appstore-screenshot-kit/kit.py validate --release
 ```
 
+- `validate` 결과의 `warnings`와 `not_checked` 항목을 이유와 함께 보고한다. `not_checked`를 통과로 요약하지 않는다.
+- `approve`는 모든 언어와 기기의 시트가 있어야 하고, 시트를 만든 뒤 카드가 바뀌었으면 거부한다. 거부되면 `sheets`부터 다시 실행해 새 시트를 본다.
 - 이미지가 1픽셀이라도 수정되면 `validate --release`가 해시 불일치로 즉시 `FAIL`(exit 1)해야 정상이다.
